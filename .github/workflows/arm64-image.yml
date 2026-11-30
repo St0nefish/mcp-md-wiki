@@ -118,95 +118,25 @@ jobs:
             echo "image=ghcr.io/${GITHUB_REPOSITORY,,}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Login to GHCR
-        uses: docker/login-action@v3
+      # Login, reuse check, build under a staging tag, smoke test and the suffixed tags are
+      # the shared ci-tools action. A commit whose `:sha-<commit>-arm64` already exists is
+      # not rebuilt; its tags are re-applied, so `:latest-arm64` can catch up.
+      - name: Build, smoke-test and tag
+        uses: St0nefish/ci-tools/actions/image-arch@v0.3.1
         with:
-          registry: ghcr.io
+          image: ${{ steps.inputs.outputs.image }}
+          commit: ${{ steps.resolve.outputs.commit }}
+          revision: ${{ steps.inputs.outputs.tree }}
+          suffix: arm64
+          platform: linux/arm64
+          extra-tags: >-
+            ${{ steps.resolve.outputs.release_tag != '' && format('{0}-arm64', steps.resolve.outputs.release_tag) || '' }}
+            ${{ steps.resolve.outputs.is_latest == 'true' && 'latest-arm64' || '' }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      # A registry error is not "not found" — fail rather than rebuild over a tag that
-      # might exist.
-      - name: Skip a build that already exists
-        id: existing
-        env:
-          IMAGE: ${{ steps.inputs.outputs.image }}
-          COMMIT: ${{ steps.resolve.outputs.commit }}
-        run: |
-          ref="${IMAGE}:sha-${COMMIT}-arm64"
-          if out=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>&1); then
-            digest=$(jq -r '.digest' <<<"$out")
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "::error::${ref} resolved to no usable digest: ${out}"
-              exit 1
-            fi
-            echo "${ref} already exists (${digest}); not rebuilding."
-            echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-          elif grep -qiE 'not found|manifest unknown' <<<"$out"; then
-            echo "digest=" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Cannot inspect ${ref}: ${out}"
-            exit 1
-          fi
-
-      - name: Set up Docker Buildx
-        if: steps.existing.outputs.digest == ''
-        uses: docker/setup-buildx-action@v4
-        with:
-          name: ci-mcp-md-wiki-${{ github.job }}-buildx-${{ github.run_id }}
-
-      # Pushed under a staging tag only; it gets the tags anything reads after the smoke
-      # test. provenance: false keeps it a single image manifest.
-      - name: Build and push
-        id: build
-        if: steps.existing.outputs.digest == ''
-        uses: docker/build-push-action@v7
-        with:
-          context: .
           file: ./Dockerfile
-          platforms: linux/arm64
           build-args: |
             RUST_VERSION=${{ steps.rust_version.outputs.version }}
             VERSION=${{ steps.inputs.outputs.version }}
             REVISION=${{ steps.inputs.outputs.tree }}
-          provenance: false
-          push: true
-          tags: ${{ steps.inputs.outputs.image }}:build-arm64-${{ steps.resolve.outputs.commit }}
-          cache-from: type=registry,ref=${{ steps.inputs.outputs.image }}:buildcache-arm64
-          cache-to: type=registry,ref=${{ steps.inputs.outputs.image }}:buildcache-arm64,mode=max
-
-      - name: Smoke test
-        if: steps.existing.outputs.digest == ''
-        env:
-          IMAGE: ${{ steps.inputs.outputs.image }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: .github/scripts/smoke-test-image.sh "${IMAGE}@${DIGEST}"
-
-      - name: Tag
-        env:
-          IMAGE: ${{ steps.inputs.outputs.image }}
-          DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
-          COMMIT: ${{ steps.resolve.outputs.commit }}
-          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
-          IS_LATEST: ${{ steps.resolve.outputs.is_latest }}
-        run: |
-          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::no usable digest to tag: '${DIGEST}'"
-            exit 1
-          fi
-          tags=("sha-${COMMIT}-arm64")
-          [[ -n "$RELEASE_TAG" ]] && tags+=("${RELEASE_TAG}-arm64")
-          [[ "$IS_LATEST" == true ]] && tags+=("latest-arm64")
-          args=()
-          for t in "${tags[@]}"; do args+=(--tag "${IMAGE}:${t}"); done
-          # --prefer-index=false: the source is a single manifest; keep it one, so every
-          # tag names the digest that was smoke-tested.
-          docker buildx imagetools create --prefer-index=false "${args[@]}" "${IMAGE}@${DIGEST}"
-          for t in "${tags[@]}"; do
-            got=$(docker buildx imagetools inspect "${IMAGE}:${t}" --format '{{json .Manifest}}' | jq -r '.digest')
-            if [[ "$got" != "$DIGEST" ]]; then
-              echo "::error::${IMAGE}:${t} is ${got} after the retag, expected ${DIGEST}."
-              exit 1
-            fi
-            echo "${IMAGE}:${t} -> ${DIGEST}" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
+          smoke-script: .github/scripts/smoke-test-image.sh
