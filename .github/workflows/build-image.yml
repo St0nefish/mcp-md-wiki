@@ -368,19 +368,13 @@ jobs:
         run: '"${RUNNER_TEMP}/ci-scripts/smoke-test-image.sh" "$REF"'
 
       # Only now does the build get the tag anything reads. The source is a single image
-      # index with no annotations, which `imagetools create` copies verbatim, so the tag
-      # names the smoke-tested index digest rather than a new index. The digest check
-      # proves it rather than trusting it.
+      # index with no annotations, which is copied verbatim (prefer-index), so the tag
+      # names the smoke-tested index digest rather than a new index; retag-image reads the
+      # tag back and fails unless it is that digest.
       - name: Tag the tested build
-        env:
-          IMAGE: ${{ needs.prepare.outputs.image }}
-          DIGEST: ${{ steps.index.outputs.digest }}
-          TAG: tree-${{ inputs.tree }}
-        run: |
-          docker buildx imagetools create --tag "${IMAGE}:${TAG}" "${IMAGE}@${DIGEST}"
-          got=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r '.digest')
-          if [ "${got}" != "${DIGEST}" ]; then
-            echo "::error::${IMAGE}:${TAG} is ${got} after the retag, expected ${DIGEST}."
-            exit 1
-          fi
-          echo "${IMAGE}:${TAG} -> ${DIGEST}" | tee -a "$GITHUB_STEP_SUMMARY"
+        uses: St0nefish/ci-tools/actions/retag-image@v0.7.1
+        with:
+          image: ${{ needs.prepare.outputs.image }}
+          digest: ${{ steps.index.outputs.digest }}
+          tags: tree-${{ inputs.tree }}
+          prefer-index: "true"
