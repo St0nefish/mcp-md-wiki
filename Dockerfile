@@ -57,7 +57,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cp target/release/mcp-md-wiki /usr/local/bin/mcp-md-wiki
 
 # Runtime image
-FROM alpine:3.21
+FROM alpine:3.24
 
 # Populated by CI (`docker buildx build --build-arg VERSION=... --build-arg
 # REVISION=...`); default to "unknown" so a plain local `docker build .` with no
