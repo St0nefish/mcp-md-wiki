@@ -122,7 +122,7 @@ jobs:
       # the shared ci-tools action. A commit whose `:sha-<commit>-arm64` already exists is
       # not rebuilt; its tags are re-applied, so `:latest-arm64` can catch up.
       - name: Build, smoke-test and tag
-        uses: St0nefish/ci-tools/actions/image-arch@v0.3.1
+        uses: St0nefish/ci-tools/actions/image-arch@v0.7.1
         with:
           image: ${{ steps.inputs.outputs.image }}
           commit: ${{ steps.resolve.outputs.commit }}
