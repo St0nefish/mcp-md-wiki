@@ -14,6 +14,21 @@ roughly forty issues across security hardening, indexing correctness, and doc dr
 
 ## [Unreleased]
 
+### A smaller tool surface for every session
+
+The served tool input schemas are about 15% smaller (roughly 700 fewer tokens in a client that
+loads every tool up front), and a test now holds their total size to a budget.
+
+- **Removed:** `update_schema`'s deprecated flat `operation`/`field`/`values`/`definition`
+  parameters, which 0.3.0 announced for removal after one release. Send the changes as
+  `ops`; a call without `ops` is refused ("update_schema needs `ops`"), and an old flat key
+  sent alongside is ignored. This is the only behaviour change; no reindex is needed.
+- `search`'s `filters` schema no longer repeats the whole condition shape inside a correlated
+  list filter (a key ending in `[]`): it is advertised as a plain object. Validation, error
+  messages and results are unchanged.
+- Shorter parameter descriptions for `get_document` `heading_path` and `write_document`
+  `archive`.
+
 ## [0.3.0] - 2026-11-22
 
 ### Per-caller access control and an agent-memory tool group (#381)

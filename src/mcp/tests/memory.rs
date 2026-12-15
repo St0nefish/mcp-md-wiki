@@ -3,6 +3,7 @@
 // parts and by `on_duplicate: keep_both` here).
 use rmcp::handler::server::wrapper::Parameters;
 
+use super::schema::one_op;
 use crate::mcp::memory::*;
 use crate::mcp::schema_tools::*;
 use crate::mcp::test_support::*;
@@ -473,15 +474,9 @@ async fn update_schema_refuses_the_memory_area_and_get_schema_reports_the_contra
     let err = h
         .server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("memory/general".into()),
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["x".into()]),
-            definition: None,
             dry_run: Some(true),
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["x"]), None)
         }))
         .await
         .unwrap_err();

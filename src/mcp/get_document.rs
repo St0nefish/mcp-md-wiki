@@ -38,10 +38,9 @@ pub struct GetDocumentParams {
     /// heading). Not combinable with `heading_path` or `start_line`/`end_line`.
     #[serde(default)]
     pub line: Option<usize>,
-    /// Select a section by heading path, e.g. `["Spells", "Fireball"]`:
-    /// complete heading names in order. A trailing part (`["Fireball"]`) or an
-    /// in-order subset that skips middle levels also resolves when it names
-    /// exactly one section. Ignores case and whitespace. Not combinable with
+    /// Select a section by heading path, e.g. `["Spells", "Fireball"]`: complete
+    /// heading names in order; a trailing part or in-order subset also works when
+    /// it names one section. Ignores case and whitespace. Not combinable with
     /// `line` or `start_line`/`end_line`.
     #[serde(default)]
     pub heading_path: Option<Vec<String>>,

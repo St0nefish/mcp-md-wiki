@@ -62,44 +62,63 @@ fn a_lone_dot_scope_path_is_the_root() {
     }
 }
 
-fn update_params(operation: &str, field: &str) -> UpdateSchemaParams {
-    UpdateSchemaParams {
-        ops: None,
-        path: None,
-        operation: operation.into(),
-        field: field.into(),
-        values: None,
-        definition: None,
-        dry_run: None,
-        force: None,
-        acknowledge_root_change: None,
+/// A one-op `update_schema` call, parsed through the real `Deserialize` the way an
+/// MCP client's JSON arrives (so a `definition` goes through `FieldPatchInput`).
+/// Fixtures here are expected to be valid.
+pub(super) fn one_op(
+    operation: &str,
+    field: &str,
+    values: Option<&[&str]>,
+    definition: Option<serde_json::Value>,
+) -> UpdateSchemaParams {
+    let mut op = serde_json::json!({"operation": operation, "field": field});
+    if let Some(values) = values {
+        op["values"] = serde_json::json!(values);
+    }
+    if let Some(definition) = definition {
+        op["definition"] = definition;
+    }
+    schema_args(serde_json::json!({"ops": [op]}))
+}
+
+/// The `definition` schema of an `ops` entry in the raw `UpdateSchemaParams` schema,
+/// with its `$ref` into `$defs` resolved.
+fn resolved_op_definition(root: &serde_json::Value) -> &serde_json::Value {
+    let definition_schema = &root["$defs"]["SchemaOpInput"]["properties"]["definition"];
+    let object_schema = definition_schema["anyOf"]
+        .as_array()
+        .expect("definition must offer a typed alternative, not a bare {}")
+        .iter()
+        .find(|branch| branch["type"] != serde_json::json!("null"))
+        .expect("definition must have a non-null branch");
+    match object_schema["$ref"].as_str() {
+        Some(reference) => &root["$defs"][reference.rsplit('/').next().unwrap()],
+        None => object_schema,
     }
 }
 
-/// Build a `set_field` definition the way a real MCP client's JSON arrives: through
-/// `FieldDefinitionInput`'s own `Deserialize` impl, not by constructing
-/// `RawFieldDef` directly. Fixtures here are expected to be valid; use
-/// `serde_json::from_value::<FieldDefinitionInput>` directly in tests that assert on
-/// a parse failure.
-fn definition(json: serde_json::Value) -> FieldDefinitionInput {
-    serde_json::from_value(json).expect("test fixture must be a valid definition")
+/// `one_op` with neither `values` nor a `definition`.
+fn update_params(operation: &str, field: &str) -> UpdateSchemaParams {
+    one_op(operation, field, None, None)
+}
+
+/// Build the edits of a one-op call; `Err` is the call's refusal.
+fn one_edit(params: &UpdateSchemaParams) -> Result<crate::schema::SchemaEdit, rmcp::ErrorData> {
+    build_schema_edits(params).map(|mut edits| edits.remove(0))
 }
 
 #[test]
 fn add_values_requires_a_non_empty_list() {
-    let mut params = update_params("add_values", "tags");
-    assert!(build_schema_edit(&params).is_err());
-
-    params.values = Some(vec![]);
-    assert!(build_schema_edit(&params).is_err());
-
-    params.values = Some(vec!["recipe".into()]);
-    assert!(build_schema_edit(&params).is_ok());
+    assert!(one_edit(&update_params("add_values", "tags")).is_err());
+    assert!(one_edit(&one_op("add_values", "tags", Some(&[]), None)).is_err());
+    assert!(one_edit(&one_op("add_values", "tags", Some(&["recipe"]), None)).is_ok());
 }
 
 #[test]
 fn unknown_operation_lists_the_valid_ones() {
-    let err = build_schema_edit(&update_params("delete_everything", "tags")).unwrap_err();
+    // `operation` is a closed enum on the wire, so the typed path refuses it at
+    // deserialization; `build_schema_op` still words its own refusal.
+    let err = build_schema_op("delete_everything", "tags", None, None, None).unwrap_err();
     let msg = format!("{:?}", err);
     assert!(msg.contains("unknown operation"));
     assert!(msg.contains("add_values"));
@@ -112,26 +131,14 @@ fn update_schema_definition_advertises_as_a_typed_object() {
     // no `type` keyword, no listed properties, nothing telling a client this must be
     // an object. A client with no other signal is then free to encode the value
     // however it likes, including as a JSON-encoded string, which is exactly what
-    // happened in practice (see `FieldDefinitionInput`'s doc comment).
+    // happened in practice (see `FieldPatchInput`'s doc comment).
     let schema = schemars::schema_for!(UpdateSchemaParams);
     let root = schema.as_value();
 
-    let definition_schema = &root["properties"]["definition"];
-    // `Option<FieldDefinitionInput>` becomes `anyOf: [<real schema>, {"type": "null"}]`;
-    // find the non-null branch.
-    let object_schema = definition_schema["anyOf"]
-        .as_array()
-        .expect("definition must offer a typed alternative, not a bare {}")
-        .iter()
-        .find(|branch| branch["type"] != serde_json::json!("null"))
-        .expect("definition must have a non-null branch");
-
-    // schemars refs the RawFieldDef schema into `$defs` rather than inlining it;
-    // resolve it so the assertions below see the real shape.
-    let resolved = match object_schema["$ref"].as_str() {
-        Some(reference) => &root["$defs"][reference.rsplit('/').next().unwrap()],
-        None => object_schema,
-    };
+    // `ops` is an array of `SchemaOpInput`; its `definition` is an `Option<FieldPatchInput>`,
+    // i.e. `anyOf: [<real schema>, {"type": "null"}]` (or the bare schema once
+    // compacted). Resolve the op's definition property.
+    let resolved = resolved_op_definition(root);
 
     assert_eq!(
         resolved["type"],
@@ -165,17 +172,7 @@ fn update_schema_definition_keeps_all_named_properties_after_slimming_descriptio
     let schema = schemars::schema_for!(UpdateSchemaParams);
     let root = schema.as_value();
 
-    let definition_schema = &root["properties"]["definition"];
-    let object_schema = definition_schema["anyOf"]
-        .as_array()
-        .expect("definition must offer a typed alternative, not a bare {}")
-        .iter()
-        .find(|branch| branch["type"] != serde_json::json!("null"))
-        .expect("definition must have a non-null branch");
-    let resolved = match object_schema["$ref"].as_str() {
-        Some(reference) => &root["$defs"][reference.rsplit('/').next().unwrap()],
-        None => object_schema,
-    };
+    let resolved = resolved_op_definition(root);
 
     assert_eq!(resolved["type"], serde_json::json!("object"));
     for key in [
@@ -227,12 +224,14 @@ fn update_schema_definition_keeps_all_named_properties_after_slimming_descriptio
 
 #[test]
 fn set_field_parses_a_definition() {
-    let mut params = update_params("set_field", "planning.prep_minutes");
-    params.definition = Some(definition(
-        serde_json::json!({ "type": "integer", "indexed": true }),
-    ));
+    let params = one_op(
+        "set_field",
+        "planning.prep_minutes",
+        None,
+        Some(serde_json::json!({ "type": "integer", "indexed": true })),
+    );
 
-    match build_schema_edit(&params).unwrap() {
+    match one_edit(&params).unwrap() {
         crate::schema::SchemaEdit::SetField { field, definition } => {
             assert_eq!(field, "planning.prep_minutes");
             assert_eq!(definition.ty, Some(crate::schema::FieldType::Integer));
@@ -246,13 +245,17 @@ fn set_field_parses_a_definition() {
 fn set_field_accepts_a_json_encoded_string_as_a_fallback() {
     // At least one real MCP client sends nested-object tool arguments as a
     // JSON-encoded string rather than an object, regardless of what the tool
-    // schema advertises. `FieldDefinitionInput` tolerates that as a fallback.
-    let mut params = update_params("set_field", "planning.prep_minutes");
-    params.definition = Some(definition(serde_json::Value::String(
-        r#"{"type":"integer","indexed":true}"#.to_string(),
-    )));
+    // schema advertises. `FieldPatchInput` tolerates that as a fallback.
+    let params = one_op(
+        "set_field",
+        "planning.prep_minutes",
+        None,
+        Some(serde_json::Value::String(
+            r#"{"type":"integer","indexed":true}"#.to_string(),
+        )),
+    );
 
-    match build_schema_edit(&params).unwrap() {
+    match one_edit(&params).unwrap() {
         crate::schema::SchemaEdit::SetField { field, definition } => {
             assert_eq!(field, "planning.prep_minutes");
             assert_eq!(definition.ty, Some(crate::schema::FieldType::Integer));
@@ -265,42 +268,38 @@ fn set_field_accepts_a_json_encoded_string_as_a_fallback() {
 #[test]
 fn update_schema_rejects_a_field_path_that_nests_too_deeply() {
     let deep = vec!["a"; MAX_SCHEMA_PATH_SEGMENTS + 1].join(".");
-    let err = build_schema_edit(&update_params("remove_field", &deep)).unwrap_err();
+    let err = one_edit(&update_params("remove_field", &deep)).unwrap_err();
     assert!(err.message.contains("too deep"), "got: {}", err.message);
     let ok = vec!["a"; MAX_SCHEMA_PATH_SEGMENTS].join(".");
-    assert!(build_schema_edit(&update_params("remove_field", &ok)).is_ok());
+    assert!(one_edit(&update_params("remove_field", &ok)).is_ok());
 }
 
 #[test]
 fn update_schema_rejects_a_field_path_with_an_empty_segment() {
     for bad in ["", ".a", "a.", "a..b", "a. .b", "a. b", "a .b"] {
-        let mut params = update_params("remove_field", bad);
-        params.values = Some(vec!["x".into()]);
-        let err = build_schema_edit(&params).unwrap_err();
+        let params = one_op("remove_field", bad, Some(&["x"]), None);
+        let err = one_edit(&params).unwrap_err();
         assert!(
             err.message.contains("non-empty"),
             "{bad:?} should be rejected, got: {}",
             err.message
         );
     }
-    assert!(build_schema_edit(&update_params("remove_field", "planning.method")).is_ok());
+    assert!(one_edit(&update_params("remove_field", "planning.method")).is_ok());
 }
 
 #[test]
 fn update_schema_field_paths_follow_the_list_item_grammar() {
     // `[]` steps count toward the depth cap like names do (#346).
     for ok in ["npcs[]", "npcs[].name", "a.b[][].c"] {
-        assert!(
-            build_schema_edit(&update_params("remove_field", ok)).is_ok(),
-            "{ok}"
-        );
+        assert!(one_edit(&update_params("remove_field", ok)).is_ok(), "{ok}");
     }
     for bad in ["[]", "a.[]", "a[]. b", "a[].", "a[]..b"] {
-        let err = build_schema_edit(&update_params("remove_field", bad)).unwrap_err();
+        let err = one_edit(&update_params("remove_field", bad)).unwrap_err();
         assert!(err.message.contains("non-empty"), "{bad}: {}", err.message);
     }
     let deep = format!("{}[]", vec!["a"; MAX_SCHEMA_PATH_SEGMENTS].join("."));
-    let err = build_schema_edit(&update_params("remove_field", &deep)).unwrap_err();
+    let err = one_edit(&update_params("remove_field", &deep)).unwrap_err();
     assert!(err.message.contains("too deep"), "got: {}", err.message);
 }
 
@@ -346,7 +345,7 @@ fn field_def_json_reports_items_only_when_declared() {
 
 #[test]
 fn set_field_rejects_a_string_that_is_not_valid_json() {
-    let err = serde_json::from_value::<FieldDefinitionInput>(serde_json::Value::String(
+    let err = serde_json::from_value::<FieldPatchInput>(serde_json::Value::String(
         "not json at all".to_string(),
     ))
     .unwrap_err();
@@ -359,9 +358,8 @@ fn set_field_rejects_a_string_that_is_not_valid_json() {
 
 #[test]
 fn set_field_rejects_a_json_array_naming_the_expected_shape() {
-    let err =
-        serde_json::from_value::<FieldDefinitionInput>(serde_json::json!(["type", "integer"]))
-            .unwrap_err();
+    let err = serde_json::from_value::<FieldPatchInput>(serde_json::json!(["type", "integer"]))
+        .unwrap_err();
     let msg = err.to_string();
     assert!(
         msg.contains("JSON object"),
@@ -400,7 +398,7 @@ fn set_field_shape_errors_name_exactly_the_advertised_definition_keys() {
     assert_eq!(listed, advertised);
 
     for bad in [serde_json::json!(["type"]), serde_json::json!("[1]")] {
-        let msg = serde_json::from_value::<FieldDefinitionInput>(bad)
+        let msg = serde_json::from_value::<FieldPatchInput>(bad)
             .unwrap_err()
             .to_string();
         assert!(msg.contains(FIELD_DEFINITION_KEYS), "{msg}");
@@ -409,10 +407,16 @@ fn set_field_shape_errors_name_exactly_the_advertised_definition_keys() {
 
 #[test]
 fn set_field_rejects_an_unknown_key() {
-    let err =
-        serde_json::from_value::<FieldDefinitionInput>(serde_json::json!({ "typ": "integer" }))
-            .unwrap_err();
-    let msg = err.to_string();
+    // The whole call is parsed the way rmcp's `Parameters<T>` extractor does it; the
+    // typo surfaces when the op is built.
+    let err = one_edit(&one_op(
+        "set_field",
+        "tags",
+        None,
+        Some(serde_json::json!({ "typ": "integer" })),
+    ))
+    .unwrap_err();
+    let msg = err.message;
     assert!(
         msg.contains("typ"),
         "a typo'd key must be named in the error, not just silently dropped: {msg}"
@@ -424,19 +428,21 @@ fn set_field_rejects_an_unknown_key() {
 }
 
 #[test]
-fn update_schema_params_reject_a_misspelled_definition_key() {
-    // The same check, but through the exact path a real tool call takes: the whole
-    // `UpdateSchemaParams` deserialized from one JSON blob, the way rmcp's
-    // `Parameters<T>` extractor does it.
-    let err = serde_json::from_value::<UpdateSchemaParams>(serde_json::json!({
-        "operation": "set_field",
+fn update_schema_without_ops_is_refused_even_with_the_old_flat_parameters() {
+    // The flat `operation`/`field`/`values`/`definition` parameters are gone (they
+    // were a one-release shim for a one-element `ops`). `UpdateSchemaParams` takes no
+    // `deny_unknown_fields`, like the other tool parameter structs, so the old keys
+    // deserialize and are ignored; the call is then refused for lacking `ops`.
+    let flat = serde_json::json!({
+        "operation": "add_values",
         "field": "tags",
-        "definition": { "typ": "integer" },
-    }))
-    .unwrap_err();
-    let msg = err.to_string();
-    assert!(msg.contains("typ"), "got: {msg}");
-    assert!(!msg.contains("RawFieldDef"), "got: {msg}");
+        "values": ["x"],
+    });
+    let params = serde_json::from_value::<UpdateSchemaParams>(flat)
+        .expect("unknown keys are ignored, as on the other tools");
+    assert!(params.ops.is_none());
+    let err = build_schema_edits(&params).unwrap_err();
+    assert!(err.message.contains("needs `ops`"), "{}", err.message);
 }
 
 #[test]
@@ -735,15 +741,8 @@ async fn update_schema_can_still_create_a_scope_that_does_not_exist_yet() {
 
     server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("/brand/new".into()),
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["x".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["x"]), None)
         }))
         .await
         .expect("update_schema must succeed against this git-backed harness");
@@ -770,15 +769,8 @@ async fn update_schema_refuses_to_write_a_file_over_the_size_cap() {
 
     let err = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("big".into()),
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["new".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["new"]), None)
         }))
         .await
         .unwrap_err();
@@ -804,15 +796,8 @@ async fn update_schema_on_a_file_made_invalid_on_disk_says_how_to_recover() {
 
     let err = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["b".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["b"]), None)
         }))
         .await
         .unwrap_err();
@@ -842,15 +827,8 @@ async fn update_schema_refuses_a_directory_holding_both_schema_names() {
 
     let err = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["b".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["b"]), None)
         }))
         .await
         .unwrap_err();
@@ -1203,15 +1181,14 @@ async fn update_schema_dry_run_writes_nothing_and_reports_casualties() {
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "set_field".into(),
-            field: "status".into(),
-            values: None,
-            definition: Some(definition(serde_json::json!({ "required": true }))),
             dry_run: Some(true),
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op(
+                "set_field",
+                "status",
+                None,
+                Some(serde_json::json!({ "required": true })),
+            )
         }))
         .await
         .unwrap();
@@ -1246,10 +1223,16 @@ async fn update_schema_names_a_scope_without_dot_segments_or_doubled_separators(
     // path, never the raw text.
     let tmp = tempfile::tempdir().unwrap();
     let server = schema_tool_server(&tmp);
-    let mut params = update_params("set_field", "status");
-    params.path = Some("notes/./sub//deep".into());
-    params.definition = Some(definition(serde_json::json!({ "required": true })));
-    params.dry_run = Some(true);
+    let params = UpdateSchemaParams {
+        path: Some("notes/./sub//deep".into()),
+        dry_run: Some(true),
+        ..one_op(
+            "set_field",
+            "status",
+            None,
+            Some(serde_json::json!({ "required": true })),
+        )
+    };
 
     let result = server.update_schema(Parameters(params)).await.unwrap();
 
@@ -1284,15 +1267,14 @@ async fn update_schema_caps_structured_casualties_like_it_caps_the_text() {
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "set_field".into(),
-            field: "status".into(),
-            values: None,
-            definition: Some(definition(serde_json::json!({ "required": true }))),
             dry_run: Some(true),
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op(
+                "set_field",
+                "status",
+                None,
+                Some(serde_json::json!({ "required": true })),
+            )
         }))
         .await
         .unwrap();
@@ -1328,15 +1310,14 @@ async fn update_schema_reports_untruncated_casualties_below_the_cap() {
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "set_field".into(),
-            field: "status".into(),
-            values: None,
-            definition: Some(definition(serde_json::json!({ "required": true }))),
             dry_run: Some(true),
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op(
+                "set_field",
+                "status",
+                None,
+                Some(serde_json::json!({ "required": true })),
+            )
         }))
         .await
         .unwrap();
@@ -1359,15 +1340,13 @@ async fn update_schema_refuses_a_breaking_change_without_force() {
 
     let err = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "set_field".into(),
-            field: "status".into(),
-            values: None,
-            definition: Some(definition(serde_json::json!({ "required": true }))),
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op(
+                "set_field",
+                "status",
+                None,
+                Some(serde_json::json!({ "required": true })),
+            )
         }))
         .await
         .expect_err("must refuse rather than silently invalidate documents");
@@ -1402,15 +1381,8 @@ async fn update_schema_accepts_a_change_that_breaks_nothing() {
 
     server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "add_values".into(),
-            field: "status".into(),
-            values: Some(vec!["active".into(), "draft".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "status", Some(&["active", "draft"]), None)
         }))
         .await
         .expect("a non-breaking change must succeed against this git-backed harness");
@@ -1440,11 +1412,9 @@ async fn update_schema_reports_lint_warnings_without_refusing() {
     let work = crate::git::tests::clone_bare_repo(bare.path(), "master");
     let (server, _config) = make_git_backed_server(&work);
     let set = |field: &str, def: serde_json::Value, dry_run: bool| UpdateSchemaParams {
-        ops: None,
         path: Some("notes".into()),
-        definition: Some(definition(def)),
         dry_run: Some(dry_run),
-        ..update_params("set_field", field)
+        ..one_op("set_field", field, None, Some(def))
     };
 
     let dry = server
@@ -1508,13 +1478,14 @@ async fn update_schema_omits_warnings_for_a_clean_schema() {
     let server = schema_tool_server(&tmp);
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            definition: Some(definition(
-                serde_json::json!({ "type": "integer", "default": 4 }),
-            )),
             dry_run: Some(true),
-            ..update_params("set_field", "servings")
+            ..one_op(
+                "set_field",
+                "servings",
+                None,
+                Some(serde_json::json!({ "type": "integer", "default": 4 })),
+            )
         }))
         .await
         .unwrap();
@@ -1542,14 +1513,17 @@ async fn update_schema_casualty_check_validates_list_elements() {
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            definition: Some(definition(serde_json::json!({
-                "type": "list",
-                "items": { "fields": { "name": { "type": "text", "required": true } } },
-            }))),
             dry_run: Some(true),
-            ..update_params("set_field", "npcs")
+            ..one_op(
+                "set_field",
+                "npcs",
+                None,
+                Some(serde_json::json!({
+                    "type": "list",
+                    "items": { "fields": { "name": { "type": "text", "required": true } } },
+                })),
+            )
         }))
         .await
         .unwrap();
@@ -1582,17 +1556,14 @@ async fn update_schema_dry_run_ignores_documents_a_deeper_scope_governs() {
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "set_field".into(),
-            field: "status".into(),
-            values: Some(vec!["active".into()]),
-            definition: Some(definition(
-                serde_json::json!({ "type": "enum", "values": ["active"], "required": true }),
-            )),
             dry_run: Some(true),
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op(
+                "set_field",
+                "status",
+                None,
+                Some(serde_json::json!({ "type": "enum", "values": ["active"], "required": true })),
+            )
         }))
         .await
         .unwrap();
@@ -1618,15 +1589,14 @@ async fn update_schema_force_applies_despite_casualties() {
     // The point of this test: force must not be blocked by the casualty check.
     server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "set_field".into(),
-            field: "status".into(),
-            values: None,
-            definition: Some(definition(serde_json::json!({ "required": true }))),
-            dry_run: None,
             force: Some(true),
-            acknowledge_root_change: None,
+            ..one_op(
+                "set_field",
+                "status",
+                None,
+                Some(serde_json::json!({ "required": true })),
+            )
         }))
         .await
         .expect("force must succeed against this git-backed harness");
@@ -1650,18 +1620,16 @@ async fn update_schema_rejects_a_self_contradictory_definition() {
 
     let err = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "set_field".into(),
-            field: "planning".into(),
-            values: None,
-            definition: Some(definition(serde_json::json!({
-                "type": "integer",
-                "fields": { "prep": { "type": "integer" } }
-            }))),
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op(
+                "set_field",
+                "planning",
+                None,
+                Some(serde_json::json!({
+                    "type": "integer",
+                    "fields": { "prep": { "type": "integer" } }
+                })),
+            )
         }))
         .await
         .expect_err("a field cannot be both a value and a container");
@@ -1682,15 +1650,8 @@ async fn update_schema_rejects_a_path_escaping_the_knowledge_base() {
 
     let err = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("../escape".into()),
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["x".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["x"]), None)
         }))
         .await
         .expect_err("traversal must be rejected");
@@ -1705,15 +1666,8 @@ const GUARDED_ROOT: &str =
 
 fn root_add_values(acknowledge: Option<bool>) -> UpdateSchemaParams {
     UpdateSchemaParams {
-        ops: None,
-        path: None,
-        operation: "add_values".into(),
-        field: "tags".into(),
-        values: Some(vec!["x".into()]),
-        definition: None,
-        dry_run: None,
-        force: None,
         acknowledge_root_change: acknowledge,
+        ..one_op("add_values", "tags", Some(&["x"]), None)
     }
 }
 
@@ -1840,15 +1794,12 @@ async fn update_schema_root_set_field_and_remove_field_are_refused_without_ackno
 
     let err = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
-            path: None,
-            operation: "set_field".into(),
-            field: "status".into(),
-            values: None,
-            definition: Some(definition(serde_json::json!({ "type": "text" }))),
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op(
+                "set_field",
+                "status",
+                None,
+                Some(serde_json::json!({ "type": "text" })),
+            )
         }))
         .await
         .expect_err("root set_field must be refused without acknowledge_root_change");
@@ -1856,15 +1807,7 @@ async fn update_schema_root_set_field_and_remove_field_are_refused_without_ackno
 
     let err = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
-            path: None,
-            operation: "remove_field".into(),
-            field: "tags".into(),
-            values: None,
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("remove_field", "tags", None, None)
         }))
         .await
         .expect_err("root remove_field must be refused without acknowledge_root_change");
@@ -1887,15 +1830,8 @@ async fn update_schema_root_add_values_allowed_with_acknowledgment() {
 
     server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
-            path: None,
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["identity".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
             acknowledge_root_change: Some(true),
+            ..one_op("add_values", "tags", Some(&["identity"]), None)
         }))
         .await
         .expect("root add_values must succeed once acknowledged");
@@ -1933,15 +1869,8 @@ async fn update_schema_root_add_values_allowed_with_dry_run() {
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
-            path: None,
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["identity".into()]),
-            definition: None,
             dry_run: Some(true),
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["identity"]), None)
         }))
         .await
         .expect("a root dry run must not be gated");
@@ -1975,15 +1904,7 @@ async fn update_schema_root_remove_values_allowed_without_acknowledgment() {
 
     server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
-            path: None,
-            operation: "remove_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["y".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("remove_values", "tags", Some(&["y"]), None)
         }))
         .await
         .expect("root remove_values must not require acknowledge_root_change");
@@ -2007,15 +1928,8 @@ async fn update_schema_non_root_add_values_allowed_without_acknowledgment() {
 
     server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["x".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["x"]), None)
         }))
         .await
         .expect("non-root scopes must not require acknowledge_root_change");
@@ -2030,17 +1944,14 @@ async fn update_schema_non_root_add_values_allowed_without_acknowledgment() {
 
 #[test]
 fn oversized_schema_edits_are_rejected() {
-    let mut params = update_params("add_values", "tags");
-    params.values = Some(
-        (0..MAX_SCHEMA_VALUES + 1)
-            .map(|i| format!("v{i}"))
-            .collect(),
-    );
-    assert!(build_schema_edit(&params).is_err());
+    let many: Vec<String> = (0..MAX_SCHEMA_VALUES + 1)
+        .map(|i| format!("v{i}"))
+        .collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert!(one_edit(&one_op("add_values", "tags", Some(&many), None)).is_err());
 
-    let mut params = update_params("add_values", "tags");
-    params.values = Some(vec!["x".repeat(MAX_FILTER_STR_LEN + 1)]);
-    assert!(build_schema_edit(&params).is_err());
+    let long = "x".repeat(MAX_FILTER_STR_LEN + 1);
+    assert!(one_edit(&one_op("add_values", "tags", Some(&[long.as_str()]), None)).is_err());
 }
 
 // --- build_commit_message tests ---
@@ -2059,15 +1970,8 @@ async fn update_schema_precommit_failure_on_new_schema_rolls_it_back() {
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["x".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["x"]), None)
         }))
         .await;
 
@@ -2120,15 +2024,8 @@ async fn update_schema_precommit_failure_on_existing_schema_restores_previous_co
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "add_values".into(),
-            field: "status".into(),
-            values: Some(vec!["beta".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "status", Some(&["beta"]), None)
         }))
         .await;
 
@@ -2159,15 +2056,8 @@ async fn update_schema_precommit_failure_on_existing_schema_restores_previous_co
 
 pub(super) fn add_values_params(path: &str, field: &str, values: &[&str]) -> UpdateSchemaParams {
     UpdateSchemaParams {
-        ops: None,
         path: Some(path.into()),
-        operation: "add_values".into(),
-        field: field.into(),
-        values: Some(values.iter().map(|v| v.to_string()).collect()),
-        definition: None,
-        dry_run: None,
-        force: None,
-        acknowledge_root_change: None,
+        ..one_op("add_values", field, Some(values), None)
     }
 }
 
@@ -2479,15 +2369,8 @@ async fn update_schema_postcommit_failure_leaves_commit_and_reports_pending_sync
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "add_values".into(),
-            field: "status".into(),
-            values: Some(vec!["active".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "status", Some(&["active"]), None)
         }))
         .await;
 
@@ -2567,15 +2450,8 @@ async fn update_schema_rollback_failure_reports_inconsistent_state() {
 
     let result = server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "add_values".into(),
-            field: "tags".into(),
-            values: Some(vec!["x".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "tags", Some(&["x"]), None)
         }))
         .await;
 
@@ -2668,27 +2544,10 @@ fn notes_schema(work: &tempfile::TempDir) -> Option<crate::schema::SchemaFile> {
 }
 
 #[test]
-fn ops_and_the_flat_parameters_are_mutually_exclusive_and_bounded() {
+fn ops_are_required_and_bounded() {
     let msg = |args: serde_json::Value| build_schema_edits(&schema_args(args)).unwrap_err().message;
     assert!(msg(serde_json::json!({})).contains("needs `ops`"));
     assert!(msg(serde_json::json!({"ops": []})).contains("at least one"));
-    let both = msg(serde_json::json!({
-        "operation": "add_values",
-        "field": "tags",
-        "values": ["x"],
-        "ops": [{"operation": "remove_field", "field": "tags"}]
-    }));
-    assert!(both.contains("not both"), "{both}");
-    // The flat `definition` cannot carry a patch's nulls, so the shim refuses it.
-    let legacy_patch = msg(serde_json::json!({
-        "operation": "patch_field",
-        "field": "tags",
-        "definition": {"required": true}
-    }));
-    assert!(
-        legacy_patch.contains("only available through `ops`"),
-        "{legacy_patch}"
-    );
     let many: Vec<serde_json::Value> = (0..=MAX_SCHEMA_OPS)
         .map(|i| serde_json::json!({"operation": "remove_field", "field": format!("f{i}")}))
         .collect();
@@ -2923,46 +2782,25 @@ async fn update_schema_ops_are_all_or_nothing() {
 }
 
 #[tokio::test]
-async fn the_flat_parameters_act_exactly_like_a_one_op_batch() {
-    for dry_run in [true, false] {
-        let mut results = Vec::new();
-        let mut files = Vec::new();
-        for args in [
-            serde_json::json!({
-                "path": "notes",
+async fn a_one_op_dry_run_keeps_the_single_operation_response_shape() {
+    let (_bare, work, server, _config) = batch_server();
+    let result = server
+        .update_schema(Parameters(schema_args(serde_json::json!({
+            "path": "notes",
+            "ops": [{
                 "operation": "set_field",
                 "field": "status",
-                "definition": {"type": "enum", "values": ["x"], "required": true},
-                "dry_run": dry_run,
-            }),
-            serde_json::json!({
-                "path": "notes",
-                "ops": [{
-                    "operation": "set_field",
-                    "field": "status",
-                    "definition": {"type": "enum", "values": ["x"], "required": true}
-                }],
-                "dry_run": dry_run,
-            }),
-        ] {
-            let (_bare, work, server, _config) = batch_server();
-            let result = server
-                .update_schema(Parameters(schema_args(args)))
-                .await
-                .unwrap();
-            results.push(single_representation(&result));
-            files.push((
-                notes_schema(&work).map(|f| f.to_yaml().unwrap()),
-                head_subject(&work),
-            ));
-        }
-        assert_eq!(results[0], results[1], "dry_run={dry_run}");
-        assert_eq!(files[0], files[1], "dry_run={dry_run}");
-        if dry_run {
-            assert_eq!(results[0]["field"], "status");
-            assert!(results[0].get("ops").is_none());
-        }
-    }
+                "definition": {"type": "enum", "values": ["x"], "required": true}
+            }],
+            "dry_run": true,
+        }))))
+        .await
+        .unwrap();
+    let structured = single_representation(&result);
+    assert_eq!(structured["field"], "status", "{structured}");
+    assert!(structured.get("definition").is_some(), "{structured}");
+    assert!(structured.get("ops").is_none(), "{structured}");
+    assert!(notes_schema(&work).is_none(), "a dry run writes nothing");
 }
 
 #[tokio::test]
@@ -3093,8 +2931,8 @@ async fn remove_values_on_an_inherited_value_excludes_it_and_add_values_undoes_i
 
     server
         .update_schema(Parameters(UpdateSchemaParams {
-            operation: "remove_values".into(),
-            ..add_values_params("notes", "tags", &["a"])
+            path: Some("notes".into()),
+            ..one_op("remove_values", "tags", Some(&["a"]), None)
         }))
         .await
         .expect("an inherited value is excluded rather than refused");

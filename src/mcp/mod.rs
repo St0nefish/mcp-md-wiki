@@ -63,7 +63,7 @@ fn denied_error() -> McpError {
 const MAX_QUERY_LEN: usize = 4096;
 const MAX_PATH_LEN: usize = 4096;
 const MAX_FILTER_STR_LEN: usize = 256;
-/// Deepest dot-path `update_schema` will nest; see `build_schema_edit`. The same
+/// Deepest dot-path `update_schema` will nest; see `build_schema_op`. The same
 /// limit the metadata projection flattens to (#349), so every declarable field is
 /// filterable.
 const MAX_SCHEMA_PATH_SEGMENTS: usize = crate::schema::MAX_FIELD_PATH_DEPTH;

@@ -1,7 +1,7 @@
 use rmcp::handler::server::wrapper::Parameters;
 
 use super::get_document::single_representation;
-use super::schema::add_values_params;
+use super::schema::{add_values_params, one_op};
 use crate::mcp::get_document::*;
 use crate::mcp::schema_tools::*;
 use crate::mcp::test_support::*;
@@ -1970,15 +1970,8 @@ async fn create_document_immediately_after_update_schema_validates_against_the_n
     // Widen the rule through the tool an agent would actually use.
     server
         .update_schema(Parameters(UpdateSchemaParams {
-            ops: None,
             path: Some("notes".into()),
-            operation: "add_values".into(),
-            field: "status".into(),
-            values: Some(vec!["beta".into()]),
-            definition: None,
-            dry_run: None,
-            force: None,
-            acknowledge_root_change: None,
+            ..one_op("add_values", "status", Some(&["beta"]), None)
         }))
         .await
         .expect("update_schema must succeed against this git-backed harness");
