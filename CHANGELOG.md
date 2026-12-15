@@ -29,6 +29,17 @@ loads every tool up front), and a test now holds their total size to a budget.
 - Shorter parameter descriptions for `get_document` `heading_path` and `write_document`
   `archive`.
 
+### Qdrant writes are applied before they return
+
+Point upserts and deletes, and payload index creation and removal, now wait for Qdrant to
+apply them instead of returning at its acknowledgement. Before, the semantic-edge pass that
+runs right after an indexing batch could query a point Qdrant had not applied yet: it logged
+"Failed to compute semantic neighbors" or computed the edges from the document's old vector,
+and kept them until the document next changed. `/status` also reported a payload index as
+created once Qdrant queued it, so a build that failed later never showed. The Qdrant client's
+per-request timeout is now 30 seconds (it was the client library's 5-second default), because
+a write's latency now includes the server applying it. No configuration change and no reindex.
+
 ## [0.3.0] - 2026-11-22
 
 ### Per-caller access control and an agent-memory tool group (#381)
@@ -1466,6 +1477,7 @@ Bugs in behavior that shipped in 0.1.3 or earlier.
     scope list as its old/new value (e.g. `["mcp:read"]`), and renders
     `jwks_uri` values as `Some("…")`/`None` instead of a bare string.
   No reindex.
+
 - **OAuth is now provider-agnostic, and the recommended way to authenticate.**
   Before this, the resource server read scopes only from the `scope` claim, so a
   perfectly valid Authelia access token (scopes in `scp`, a JSON array) got

@@ -172,7 +172,7 @@ discover files (relative paths)
 
 **Relative paths as canonical keys.** File paths are stored relative to `source.data_path` everywhere: as the Qdrant `file_path` payload field, as the SQLite state key, and as the UUID5 input for point IDs. This makes the index portable across mount points. Upgrading from an older version that stored absolute paths requires a `--full` reindex.
 
-**Upsert-in-place, no pre-delete window.** Points are upserted by their deterministic ID. A file that grows adds new tail points; a file that shrinks has its tail trimmed after the upsert. There is no window where a file's points are absent from the index.
+**Upsert-in-place, no pre-delete window.** Points are upserted by their deterministic ID. A file that grows adds new tail points; a file that shrinks has its tail trimmed after the upsert. There is no window where a file's points are absent from the index. Every Qdrant write waits for the server to apply it (`wait(true)`; the client's default returns at the WAL append), so the semantic-edge pass that follows a batch's upsert reads the vectors just written.
 
 **`mtime` payload field.** Each point carries an integer Unix-timestamp `mtime` field (indexed as a Qdrant integer index). `search`'s `modified_after`/`modified_before` parameters filter on it directly (see [Retrieval](#retrieval) below); documents indexed before `mtime` tracking was introduced may have `mtime = 0` and can be silently excluded by a recency filter.
 

@@ -18,6 +18,9 @@ use tracing::{debug, error, info, warn};
 use crate::config::ResolvedQdrantConfig;
 use crate::state::FieldFilter;
 
+/// Deadline for one gRPC request to Qdrant (`QdrantStore::new`).
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Which optional payload indexes [`VectorStore::ensure_collection`] creates.
 /// A struct rather than adjacent positional bools so a call site reads by
 /// name; production callers build it with [`IndexFeatures::from_config`].
@@ -46,6 +49,7 @@ impl IndexFeatures {
     }
 }
 
+/// Every write here is applied when it returns `Ok`: a read issued afterwards sees it.
 pub trait VectorStore: Send + Sync {
     async fn upsert_points(&self, collection: &str, points: Vec<QdrantPoint>) -> Result<()>;
     async fn delete_by_files(&self, collection: &str, file_paths: &[&str]) -> Result<()>;
@@ -1235,6 +1239,11 @@ pub(crate) fn plan_index_reconcile(
 impl QdrantStore {
     pub fn new(config: &ResolvedQdrantConfig) -> Result<Self> {
         let client = Qdrant::from_url(&config.url)
+            // The per-request deadline. Every write waits for Qdrant to apply it
+            // (`wait(true)`, see `upsert_points`), so a write's latency is the server's
+            // apply time, not just a WAL append; the client's 5 s default turned a
+            // slow-but-healthy server into a failed write.
+            .timeout(REQUEST_TIMEOUT)
             // The client's compatibility probe prints to *stdout*, not the tracing
             // subscriber — which corrupts `status --json` and any other machine-readable
             // output. The server/client versions are pinned together in compose, so the
@@ -1410,7 +1419,9 @@ impl QdrantStore {
                 );
                 if let Err(e) = self
                     .client
-                    .delete_field_index(DeleteFieldIndexCollectionBuilder::new(collection, &key))
+                    .delete_field_index(
+                        DeleteFieldIndexCollectionBuilder::new(collection, &key).wait(true),
+                    )
                     .await
                 {
                     // Harmless to keep: nothing reads it. Logged, not recorded, since
@@ -1457,8 +1468,12 @@ impl QdrantStore {
             "Ensuring {:?} index on '{}' in collection '{}'",
             wanted.field_type, wanted.key, collection
         );
+        // Wait, so the outcome recorded below is the index's, not merely Qdrant's
+        // acknowledgement that it queued the request, and so the collection holds the
+        // index when `ensure_collection` returns.
         let mut request =
-            CreateFieldIndexCollectionBuilder::new(collection, &wanted.key, wanted.field_type);
+            CreateFieldIndexCollectionBuilder::new(collection, &wanted.key, wanted.field_type)
+                .wait(true);
         if wanted.phrase {
             request = request.field_index_params(
                 TextIndexParamsBuilder::new(TokenizerType::Word).phrase_matching(true),
@@ -1505,8 +1520,13 @@ impl QdrantStore {
             })
             .collect();
 
+        // `wait(true)`: return only once Qdrant has applied the upsert, so every read
+        // after this call sees the points. Without it (the Rust client's default) the
+        // server acknowledges at the WAL append and applies the update in the
+        // background, and `ingest::update_semantic_edges`'s recommend query right
+        // after this call could miss a just-written point or read its old vector.
         self.client
-            .upsert_points(UpsertPointsBuilder::new(collection, structs))
+            .upsert_points(UpsertPointsBuilder::new(collection, structs).wait(true))
             .await
             .context("Failed to upsert points")?;
 
@@ -1523,7 +1543,12 @@ impl QdrantStore {
         let filter = Filter::must([Condition::matches("file_path", values)]);
 
         self.client
-            .delete_points(DeletePointsBuilder::new(collection).points(filter))
+            // Applied before returning, like `upsert_points`.
+            .delete_points(
+                DeletePointsBuilder::new(collection)
+                    .points(filter)
+                    .wait(true),
+            )
             .await
             .context("Failed to batch-delete points by file paths")?;
 
@@ -1543,7 +1568,8 @@ impl QdrantStore {
         let point_count = ids.len();
 
         self.client
-            .delete_points(DeletePointsBuilder::new(collection).points(ids))
+            // Applied before returning, like `upsert_points`.
+            .delete_points(DeletePointsBuilder::new(collection).points(ids).wait(true))
             .await
             .context("Failed to delete points by IDs")?;
 
@@ -2154,8 +2180,12 @@ mod tests {
     // (`docker compose up -d qdrant`; run with `cargo test -- --ignored`).
     // CI's `qdrant-integration` job runs that suite under cargo's default
     // multi-threaded runner, so several of these tests hit the same shared
-    // server concurrently. Two helpers below exist specifically to make that
-    // safe:
+    // server concurrently. Each test owns its collection
+    // (`live_test_collection`), and reads a write back with no polling or
+    // sleep: `QdrantStore`'s writes return only once Qdrant has applied them
+    // (`wait(true)`), so a read issued after one sees it however loaded the
+    // server is. A test that writes through `store.client` directly sets
+    // `wait(true)` itself for the same reason.
 
     /// Deterministic, per-test collection name. Must be called with the
     /// test's own function name, not a hand-picked string -- a name tied 1:1
@@ -2191,48 +2221,6 @@ mod tests {
         if let Err(payload) = result {
             std::panic::resume_unwind(payload);
         }
-    }
-
-    /// Retry `probe` (typically a live-Qdrant read taken shortly after a
-    /// write) until `ready` accepts its result or `attempts` are exhausted,
-    /// sleeping `interval` between tries.
-    ///
-    /// A prior fixed `tokio::time::sleep(500ms)` before reading back an
-    /// upsert was the actual source of #231's reported flakiness: these
-    /// tests already had unique collection names (nothing here was ever
-    /// dropping a collection out from under another test), but a single
-    /// fixed delay assumes indexing latency is constant, and it isn't --
-    /// under the default multi-threaded `--ignored` runner, several tests
-    /// hit the same shared server at once, so how long a given write takes
-    /// to become visible to a subsequent read varies with how loaded the
-    /// server happens to be right then. That surfaced as exactly the
-    /// "unrelated assertion mismatch" #231 describes (an empty result set,
-    /// or a "no point with id" error, where a fixed-length sleep had usually
-    /// been enough). Confirmed serially (`--test-threads=1`) these tests
-    /// passed every time; only concurrent runs were ever flaky, which is
-    /// what pointed at write-visibility timing rather than a genuine
-    /// collection collision. Polling with a generous ceiling removes the
-    /// dependency on server load while still failing fast if something is
-    /// genuinely wrong.
-    async fn retry_until<T, F, Fut>(
-        attempts: u32,
-        interval: std::time::Duration,
-        mut probe: F,
-        mut ready: impl FnMut(&T) -> bool,
-    ) -> T
-    where
-        F: FnMut() -> Fut,
-        Fut: std::future::Future<Output = T>,
-    {
-        let mut last = probe().await;
-        for _ in 1..attempts {
-            if ready(&last) {
-                return last;
-            }
-            tokio::time::sleep(interval).await;
-            last = probe().await;
-        }
-        last
     }
 
     #[test]
@@ -2359,26 +2347,16 @@ mod tests {
                 .await
                 .unwrap();
 
-            // Poll instead of a single fixed sleep -- see retry_until's doc
-            // comment for why (#231).
-            let results = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    store
-                        .search(
-                            &config.collection,
-                            vec![1.0, 0.0, 0.0, 0.0],
-                            HashMap::new(),
-                            Vec::new(),
-                            1,
-                        )
-                        .await
-                        .unwrap()
-                },
-                |results| !results.is_empty(),
-            )
-            .await;
+            let results = store
+                .search(
+                    &config.collection,
+                    vec![1.0, 0.0, 0.0, 0.0],
+                    HashMap::new(),
+                    Vec::new(),
+                    1,
+                )
+                .await
+                .unwrap();
 
             assert_eq!(results.len(), 1);
             let result = &results[0];
@@ -2473,37 +2451,19 @@ mod tests {
                 .await
                 .unwrap();
 
-            let read_all = || async {
-                let response = store
-                    .client
-                    .scroll(
-                        ScrollPointsBuilder::new(&config.collection)
-                            .limit(10)
-                            .with_payload(true),
-                    )
-                    .await
-                    .unwrap();
-                response
-                    .result
-                    .into_iter()
-                    .map(|p| qdrant_payload_to_json(&p.payload))
-                    .collect::<Vec<_>>()
-            };
-            let payloads = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                read_all,
-                |payloads: &Vec<HashMap<String, serde_json::Value>>| {
-                    payloads.len() == 3
-                        && payloads
-                            .iter()
-                            .filter(|p| p["file_path"] == "a.md")
-                            .all(|p| {
-                                frontmatter_value(p, "status") == Some(&serde_json::json!("active"))
-                            })
-                },
-            )
-            .await;
+            let payloads: Vec<HashMap<String, serde_json::Value>> = store
+                .client
+                .scroll(
+                    ScrollPointsBuilder::new(&config.collection)
+                        .limit(10)
+                        .with_payload(true),
+                )
+                .await
+                .unwrap()
+                .result
+                .into_iter()
+                .map(|p| qdrant_payload_to_json(&p.payload))
+                .collect();
             assert_eq!(payloads.len(), 3);
 
             for p in &payloads {
@@ -2723,31 +2683,20 @@ mod tests {
             // `explain: true` so `phrase_score` is populated — its presence (not value) is
             // what proves the phrase arm actually matched, which is a much more precise
             // check than inferring it from ranking order alone.
-            //
-            // Poll instead of a single fixed sleep -- see retry_until's doc
-            // comment for why (#231).
-            let results = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    store
-                        .hybrid_search(
-                            &config.collection,
-                            vec![1.0, 0.0, 0.0, 0.0],
-                            None,
-                            &phrases,
-                            HashMap::new(),
-                            Vec::new(),
-                            10,
-                            50,
-                            true,
-                        )
-                        .await
-                        .unwrap()
-                },
-                |results| results.len() >= 2,
-            )
-            .await;
+            let results = store
+                .hybrid_search(
+                    &config.collection,
+                    vec![1.0, 0.0, 0.0, 0.0],
+                    None,
+                    &phrases,
+                    HashMap::new(),
+                    Vec::new(),
+                    10,
+                    50,
+                    true,
+                )
+                .await
+                .unwrap();
 
             assert_eq!(
                 results.len(),
@@ -2797,27 +2746,19 @@ mod tests {
             // out-ranked. This is what actually distinguishes "the server-side
             // enforcement works" from "the request was shaped correctly" — the class
             // of failure #133 was filed over.
-            let filtered = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    store
-                        .search(
-                            &config.collection,
-                            vec![1.0, 0.0, 0.0, 0.0],
-                            HashMap::new(),
-                            vec![Condition::matches_phrase(
-                                "text",
-                                "node:ares rocm".to_string(),
-                            )],
-                            10,
-                        )
-                        .await
-                        .unwrap()
-                },
-                |results| !results.is_empty(),
-            )
-            .await;
+            let filtered = store
+                .search(
+                    &config.collection,
+                    vec![1.0, 0.0, 0.0, 0.0],
+                    HashMap::new(),
+                    vec![Condition::matches_phrase(
+                        "text",
+                        "node:ares rocm".to_string(),
+                    )],
+                    10,
+                )
+                .await
+                .unwrap();
 
             assert_eq!(
                 filtered.len(),
@@ -2907,22 +2848,10 @@ mod tests {
                 .await
                 .unwrap();
 
-            // Poll instead of a single fixed sleep -- see retry_until's doc
-            // comment for why (#231). Wait for all 3 points to actually be
-            // visible before deleting 2 of them, or the delete's own filter
-            // match could race the upsert becoming visible.
-            let count_before_delete = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    store
-                        .collection_point_count(&config.collection)
-                        .await
-                        .unwrap()
-                },
-                |count| *count == 3,
-            )
-            .await;
+            let count_before_delete = store
+                .collection_point_count(&config.collection)
+                .await
+                .unwrap();
             assert_eq!(
                 count_before_delete, 3,
                 "all 3 upserted points must be visible before delete_by_files runs"
@@ -2934,18 +2863,10 @@ mod tests {
                 .await
                 .unwrap();
 
-            let count_after_delete = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    store
-                        .collection_point_count(&config.collection)
-                        .await
-                        .unwrap()
-                },
-                |count| *count == 1,
-            )
-            .await;
+            let count_after_delete = store
+                .collection_point_count(&config.collection)
+                .await
+                .unwrap();
             assert_eq!(
                 count_after_delete, 1,
                 "exactly 2 of the 3 points should have been deleted"
@@ -3110,31 +3031,21 @@ mod tests {
                 .await
                 .unwrap();
 
-            // Poll instead of a single fixed sleep -- see retry_until's doc
-            // comment for why (#231).
-            let results = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    store
-                        .search_grouped(
-                            &config.collection,
-                            vec![1.0, 0.0, 0.0, 0.0],
-                            None,
-                            &[],
-                            HashMap::new(),
-                            Vec::new(),
-                            SECTION_KEY,
-                            1,
-                            10,
-                            50,
-                        )
-                        .await
-                        .unwrap()
-                },
-                |results| !results.is_empty(),
-            )
-            .await;
+            let results = store
+                .search_grouped(
+                    &config.collection,
+                    vec![1.0, 0.0, 0.0, 0.0],
+                    None,
+                    &[],
+                    HashMap::new(),
+                    Vec::new(),
+                    SECTION_KEY,
+                    1,
+                    10,
+                    50,
+                )
+                .await
+                .unwrap();
 
             assert_eq!(
                 results.len(),
@@ -3370,27 +3281,16 @@ mod tests {
                 .await
                 .unwrap();
 
-            // Poll instead of a single fixed sleep -- see retry_until's doc
-            // comment for why (#231). `recommend_by_point_id` looks up point
-            // a's own stored vector server-side; before it's visible this
-            // returns a hard "no point with id" error rather than an empty
-            // result, so the retry predicate checks `is_ok()`.
+            // `recommend_by_point_id` looks up point a's own stored vector
+            // server-side, which `upsert_points` has applied by the time it returns.
             //
             // Unfiltered: Qdrant's ID-based query excludes the query point itself from
             // its own results (server-side, unconditionally — see this test's doc
             // comment), so a's nearest neighbor here is b, not a itself.
-            let results = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    store
-                        .recommend_by_point_id(&config.collection, point_a, 1, None)
-                        .await
-                },
-                |result| result.is_ok(),
-            )
-            .await
-            .unwrap();
+            let results = store
+                .recommend_by_point_id(&config.collection, point_a, 1, None)
+                .await
+                .unwrap();
             assert_eq!(results.len(), 1);
             assert_eq!(
                 results[0].payload.get("file_path").and_then(|v| v.as_str()),
@@ -3536,15 +3436,9 @@ mod tests {
                 files
             };
 
-            // Establish write visibility once, unfiltered, before asserting on
-            // any filter -- see retry_until's doc comment (#231).
-            let all = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || search(Vec::new()),
-                |files| files.len() >= 3,
-            )
-            .await;
+            // Unfiltered first, so a filter assertion below can only fail on the
+            // filter, never on a missing fixture point.
+            let all = search(Vec::new()).await;
             assert_eq!(
                 all,
                 vec![
@@ -4204,29 +4098,17 @@ mod tests {
             )];
             let indexed = HashMap::from([("tags".to_string(), IndexKind::Keyword)]);
 
-            // Poll instead of a single fixed sleep -- see retry_until's doc
-            // comment for why (#231). `lower_field_filters` is cheap and pure,
-            // so it's simplest to just rebuild the conditions fresh on each
-            // attempt rather than cloning them out of the closure.
-            let results = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    let conditions = lower_field_filters(&filters, &indexed).unwrap();
-                    store
-                        .search(
-                            &config.collection,
-                            vec![1.0, 0.0, 0.0, 0.0],
-                            HashMap::new(),
-                            conditions,
-                            10,
-                        )
-                        .await
-                        .unwrap()
-                },
-                |results| results.len() >= 2,
-            )
-            .await;
+            let conditions = lower_field_filters(&filters, &indexed).unwrap();
+            let results = store
+                .search(
+                    &config.collection,
+                    vec![1.0, 0.0, 0.0, 0.0],
+                    HashMap::new(),
+                    conditions,
+                    10,
+                )
+                .await
+                .unwrap();
             let mut paths: Vec<&str> = results
                 .iter()
                 .filter_map(|r| r.payload.get("file_path").and_then(|v| v.as_str()))
@@ -4306,25 +4188,23 @@ mod tests {
                 .upsert_points(&config.collection, points)
                 .await
                 .unwrap();
-            // Wait until every point is searchable before comparing.
-            retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    store
-                        .search(
-                            &config.collection,
-                            vec![1.0, 0.0, 0.0, 0.0],
-                            HashMap::new(),
-                            Vec::new(),
-                            10,
-                        )
-                        .await
-                        .unwrap()
-                },
-                |results| results.len() == docs.len(),
-            )
-            .await;
+            // Every point is searchable before any filter is compared, so a
+            // mismatch below can only come from the filter.
+            let all = store
+                .search(
+                    &config.collection,
+                    vec![1.0, 0.0, 0.0, 0.0],
+                    HashMap::new(),
+                    Vec::new(),
+                    10,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                all.len(),
+                docs.len(),
+                "every fixture point must be searchable"
+            );
 
             for (field, raw, expected) in filter_parity::cases() {
                 let filters = filter_parity::parse(field, &raw);
@@ -4407,23 +4287,13 @@ mod tests {
                 .await
                 .unwrap();
 
-            let schema = retry_until(
-                20,
-                std::time::Duration::from_millis(250),
-                || async {
-                    let info = store
-                        .client
-                        .collection_info(&config.collection)
-                        .await
-                        .unwrap();
-                    existing_index_types(&info.result.unwrap().payload_schema)
-                },
-                |schema: &HashMap<String, PayloadSchemaType>| {
-                    schema.get("fm.count") == Some(&PayloadSchemaType::Integer)
-                        && !schema.contains_key("count")
-                },
-            )
-            .await;
+            // `ensure_collection` waits for each index create and drop to be applied.
+            let info = store
+                .client
+                .collection_info(&config.collection)
+                .await
+                .unwrap();
+            let schema = existing_index_types(&info.result.unwrap().payload_schema);
             assert_eq!(schema.get("fm.count"), Some(&PayloadSchemaType::Integer));
             assert_eq!(schema.get("fm.when"), Some(&PayloadSchemaType::Datetime));
             assert_eq!(schema.get("mtime"), Some(&PayloadSchemaType::Integer));
