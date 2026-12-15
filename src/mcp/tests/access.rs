@@ -4,6 +4,7 @@
 // drive the tool handlers the way `call_tool` does, with the principal in scope.
 use rmcp::handler::server::wrapper::Parameters;
 
+use super::schema::one_op;
 use crate::mcp::get_document::*;
 use crate::mcp::schema_tools::*;
 use crate::mcp::test_support::*;
@@ -86,15 +87,9 @@ async fn get_schema_is_refused_outside_the_read_reach_and_names_nothing() {
 async fn update_schema_needs_a_write_grant_over_the_directory() {
     let (_tmp, server) = kb();
     let params = |path: &str| UpdateSchemaParams {
-        ops: None,
         path: Some(path.into()),
-        operation: "add_values".into(),
-        field: "tags".into(),
-        values: Some(vec!["x".into()]),
-        definition: None,
         dry_run: Some(true),
-        force: None,
-        acknowledge_root_change: None,
+        ..one_op("add_values", "tags", Some(&["x"]), None)
     };
     for path in ["notes", "", "brand/new"] {
         let err = CURRENT_PRINCIPAL

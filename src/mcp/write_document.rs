@@ -64,11 +64,10 @@ pub struct WriteDocumentParams {
     /// Skip the near-duplicate check when creating.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub force_new: Option<bool>,
-    /// Retire `path` instead of editing it: as one change, move it under the
-    /// server's archive directory, set `status: archived` when the governing
-    /// schema allows that (the result says whether it did), and handle links
-    /// pointing at it as `archive_links` says. Needs `expected_version`; takes
-    /// no edit mode, `new_path` or `documents`.
+    /// Retire `path`: move it under the archive directory, set `status: archived`
+    /// if the schema allows (the result says), and handle links to it as
+    /// `archive_links` says. Needs `expected_version`; no edit mode, `new_path`
+    /// or `documents`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive: Option<bool>,
     /// With `archive`: `repoint` rewrites links to the archived location,
@@ -113,9 +112,9 @@ pub struct BatchDocumentInput {
     pub force_new: Option<bool>,
 }
 
-// Mirrors `update_schema`'s `operation`/`field`/`values`/`definition` shape
-// (`UpdateSchemaParams`, `build_schema_edit`), applied to a document's own
-// frontmatter values; parsed into `write::FrontmatterEdit`. `operation` stays
+// Mirrors the shape of an `update_schema` op (`SchemaOpInput`, `build_schema_op`),
+// applied to a document's own frontmatter values; parsed into
+// `write::FrontmatterEdit`. `operation` stays
 // a string with an advertised `enum`, so `build_frontmatter_edit` keeps
 // parsing it case-insensitively. The operations themselves are described
 // once, on `WriteDocumentParams::frontmatter_patch`.
@@ -233,7 +232,7 @@ pub(super) fn edit_operation_label(mode: Option<&EditMode>, is_move: bool) -> &'
 }
 
 /// Build a single `write::FrontmatterEdit` from the wire shape a caller sent,
-/// mirroring `build_schema_edit`'s identical role for `update_schema`.
+/// mirroring `build_schema_op`'s identical role for `update_schema`.
 pub(super) fn build_frontmatter_edit(op: &FrontmatterPatchOp) -> Result<FrontmatterEdit, String> {
     if op.field.trim().is_empty() {
         return Err("frontmatter_patch: field must not be empty".to_string());

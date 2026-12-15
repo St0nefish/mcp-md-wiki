@@ -862,9 +862,11 @@ fn self_contained_update_schema_definition_keeps_its_named_properties() {
         .get_tool("update_schema")
         .expect("update_schema tool should be registered");
 
-    // `tool_schema::compact` unwraps the optional property's null arm, so
-    // the object schema is the property itself.
-    let object_branch = &tool.input_schema["properties"]["definition"];
+    // `ops` is an array of op objects; `tool_schema::compact` unwraps the optional
+    // `definition` property's null arm, so the object schema is the property itself.
+    let ops = &tool.input_schema["properties"]["ops"];
+    let op = &ops["items"];
+    let object_branch = &op["properties"]["definition"];
     assert!(object_branch.get("anyOf").is_none(), "{object_branch}");
 
     assert_eq!(object_branch["type"], serde_json::json!("object"));
@@ -908,9 +910,7 @@ fn self_contained_update_schema_definition_keeps_its_named_properties() {
     // `ops` (#348): an array of op objects whose `operation` is a flat string
     // enum (not a `oneOf` of described consts) and whose `definition` is the same
     // inlined, closed `RawFieldDef` object.
-    let ops = &tool.input_schema["properties"]["ops"];
     assert_eq!(ops["type"], serde_json::json!("array"), "{ops}");
-    let op = &ops["items"];
     assert_eq!(op["type"], serde_json::json!("object"), "{op}");
     assert_eq!(op["additionalProperties"], serde_json::json!(false), "{op}");
     assert_eq!(
@@ -931,17 +931,6 @@ fn self_contained_update_schema_definition_keeps_its_named_properties() {
     );
     assert_eq!(op["properties"]["operation"]["type"], "string", "{op}");
     assert!(op["properties"]["operation"].get("oneOf").is_none(), "{op}");
-    let op_definition = &op["properties"]["definition"];
-    assert_eq!(
-        op_definition["additionalProperties"],
-        serde_json::json!(false)
-    );
-    for key in keys {
-        assert!(
-            !op_definition["properties"][key].is_null(),
-            "an op's definition is missing '{key}': {op_definition}"
-        );
-    }
     // `reinherit` is how a schema-enforcing client re-inherits a key: compaction
     // strips the `null` arm of every definition property, so a literal `null` is
     // not something such a client can send. It must survive as a string array.
@@ -953,14 +942,11 @@ fn self_contained_update_schema_definition_keeps_its_named_properties() {
         "{op}"
     );
     assert!(reinherit["description"].is_string(), "{op}");
-    // The flat parameters are still advertised, marked deprecated.
+    // The flat one-operation parameters are gone: `ops` is the only way in.
     for key in ["operation", "field", "values", "definition"] {
         assert!(
-            tool.input_schema["properties"][key]["description"]
-                .as_str()
-                .is_some_and(|d| d.starts_with("Deprecated")),
-            "{key}: {}",
-            tool.input_schema["properties"][key]
+            tool.input_schema["properties"].get(key).is_none(),
+            "{key} must not be advertised at the top level"
         );
     }
     assert!(
@@ -1087,6 +1073,44 @@ fn served_tool_schemas_carry_no_internal_references() {
             }
         }
     }
+}
+
+#[test]
+fn served_input_schemas_stay_within_the_context_budget() {
+    // Every client that loads tools eagerly pays for the served `inputSchema`s
+    // in every session, and most of their weight is structure, not prose. Measured
+    // through the production `get_tool` chain with every granularity on, the
+    // heaviest configuration. Raising this is a deliberate decision: say what the
+    // new parameter costs and what it buys.
+    const TOTAL_INPUT_SCHEMA_BUDGET_BYTES: usize = 13_000;
+    let config = overlay_test_config(
+        &[
+            Granularity::Chunk,
+            Granularity::Document,
+            Granularity::Section,
+        ],
+        true,
+    );
+    let server = make_overlay_test_server_with_config(std::collections::HashMap::new(), config);
+    let mut sizes: Vec<(String, usize)> = server
+        .enabled_tool_router()
+        .list_all()
+        .into_iter()
+        .map(|t| {
+            let tool = server
+                .get_tool(t.name.as_ref())
+                .expect("every router tool resolves through get_tool");
+            let bytes = serde_json::to_string(&*tool.input_schema).unwrap().len();
+            (tool.name.to_string(), bytes)
+        })
+        .collect();
+    sizes.sort();
+    let total: usize = sizes.iter().map(|(_, bytes)| bytes).sum();
+    assert!(
+        total <= TOTAL_INPUT_SCHEMA_BUDGET_BYTES,
+        "served input schemas total {total} bytes, over the {TOTAL_INPUT_SCHEMA_BUDGET_BYTES} \
+         budget: {sizes:?}"
+    );
 }
 
 // -- batched update_schema ops and explicit cascade semantics (#348) --------

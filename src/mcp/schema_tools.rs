@@ -108,8 +108,9 @@ pub struct SchemaOpInput {
 /// A field definition (or `patch_field` merge patch) as an `ops` entry delivers it:
 /// kept as the JSON object it arrived as, since a patch's `null`s mean "inherit
 /// again" and a [`crate::schema::RawFieldDef`] cannot hold them. Advertised as the
-/// same `RawFieldDef` object [`FieldDefinitionInput`] advertises, and, like it,
-/// also accepted as a JSON string containing that object.
+/// plain `RawFieldDef` object (a schema file's own entry shape) rather than an
+/// untyped value, which some clients answered by sending a JSON-encoded string; that
+/// string form is still accepted at runtime, but is not advertised.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldPatchInput(pub serde_json::Map<String, serde_json::Value>);
 
@@ -153,57 +154,8 @@ impl schemars::JsonSchema for FieldPatchInput {
     }
 }
 
-/// A `set_field` definition as delivered by an MCP client.
-///
-/// The `update_schema` tool schema advertises this parameter as the plain JSON object
-/// described by [`crate::schema::RawFieldDef`] — the same shape a schema file's
-/// entry uses. That's a deliberate fix: `serde_json::Value` (the old type here) produces
-/// no `type` constraint at all in the advertised schema, and at least one real MCP
-/// client responded to that ambiguity by sending the definition as a JSON-encoded
-/// *string* instead of an object, which the old handler rejected with an error naming a
-/// Rust struct the caller has no way to act on.
-///
-/// This type's [`Deserialize`](serde::Deserialize) impl still tolerates that string
-/// form as a runtime fallback — some clients stringify nested-object arguments
-/// regardless of what the schema says — but the *advertised* schema is not widened to
-/// document it: a `oneOf: [object, string]` schema would just reopen the same
-/// ambiguity for clients that DO read it. A conforming client only ever needs to send
-/// the object.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FieldDefinitionInput(pub crate::schema::RawFieldDef);
-
-impl<'de> serde::Deserialize<'de> for FieldDefinitionInput {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        parse_field_definition(value)
-            .map(FieldDefinitionInput)
-            .map_err(serde::de::Error::custom)
-    }
-}
-
-// Delegate schema generation to `RawFieldDef`'s own derived `JsonSchema` impl rather
-// than hand-duplicating its fields here, so the advertised shape and the accepted shape
-// can never drift apart. This is what actually fixes the bug: the tool schema now
-// advertises a real object with named, typed properties instead of `{}`.
-impl schemars::JsonSchema for FieldDefinitionInput {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        crate::schema::RawFieldDef::schema_name()
-    }
-
-    fn schema_id() -> std::borrow::Cow<'static, str> {
-        crate::schema::RawFieldDef::schema_id()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        crate::schema::RawFieldDef::json_schema(generator)
-    }
-}
-
 /// Parse a `set_field` definition from JSON: a JSON object directly, or (see
-/// [`FieldDefinitionInput`]) a string containing one. Every error names the expected
+/// [`FieldPatchInput`]) a string containing one. Every error names the expected
 /// shape in caller-facing terms — never a bare Rust type name, which means nothing to
 /// an MCP client on the other end of the wire.
 pub(super) fn parse_field_definition(
@@ -251,34 +203,18 @@ pub(super) fn json_value_kind(value: &serde_json::Value) -> &'static str {
     }
 }
 
-/// The schema edits an `update_schema` call asks for, in order: its `ops`, or the
-/// deprecated flat `operation`/`field`/`values`/`definition` as a one-element batch
-/// (#348). The two forms are mutually exclusive.
+/// The schema edits an `update_schema` call asks for, in order (#348).
 pub(super) fn build_schema_edits(
     params: &UpdateSchemaParams,
 ) -> Result<Vec<crate::schema::SchemaEdit>, McpError> {
     let invalid = |msg: String| McpError::invalid_params(msg, None);
-    let legacy = !params.operation.trim().is_empty()
-        || !params.field.is_empty()
-        || params.values.is_some()
-        || params.definition.is_some();
     let Some(ops) = &params.ops else {
-        if !legacy {
-            return Err(invalid(
-                "update_schema needs `ops`: a list of {operation, field, values?, \
-                 definition?} objects"
-                    .into(),
-            ));
-        }
-        return build_schema_edit(params).map(|edit| vec![edit]);
-    };
-    if legacy {
         return Err(invalid(
-            "pass either `ops` or the deprecated `operation`/`field`/`values`/`definition`, \
-             not both"
+            "update_schema needs `ops`: a list of {operation, field, values?, \
+             definition?} objects"
                 .into(),
         ));
-    }
+    };
     if ops.is_empty() {
         return Err(invalid("`ops` must hold at least one operation".into()));
     }
@@ -309,40 +245,7 @@ pub(super) fn build_schema_edits(
         .collect()
 }
 
-/// Turn the deprecated flat tool parameters into a typed schema edit.
-pub(super) fn build_schema_edit(
-    params: &UpdateSchemaParams,
-) -> Result<crate::schema::SchemaEdit, McpError> {
-    // The flat `definition` is parsed as a whole field definition, which cannot hold
-    // a patch's `null`s, so `patch_field` exists only in `ops` (#348).
-    if params.operation.trim().eq_ignore_ascii_case("patch_field") {
-        return Err(McpError::invalid_params(
-            "patch_field is only available through `ops`".to_string(),
-            None,
-        ));
-    }
-    let definition = params
-        .definition
-        .as_ref()
-        .map(|d| match serde_json::to_value(&d.0) {
-            Ok(serde_json::Value::Object(map)) => Ok(map),
-            _ => Err(McpError::internal_error(
-                "could not re-read the field definition".to_string(),
-                None,
-            )),
-        })
-        .transpose()?;
-    build_schema_op(
-        &params.operation,
-        &params.field,
-        params.values.as_deref(),
-        definition.as_ref(),
-        None,
-    )
-}
-
-/// One operation's arguments, however they arrived, bounded and turned into a typed
-/// schema edit.
+/// One operation's arguments, bounded and turned into a typed schema edit.
 pub(super) fn build_schema_op(
     operation: &str,
     field: &str,
@@ -799,27 +702,6 @@ pub struct UpdateSchemaParams {
     /// The changes, applied in order, all or nothing: if any fails, none is made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ops: Option<Vec<SchemaOpInput>>,
-
-    /// Deprecated: use `ops`. One operation.
-    // A string with an advertised `enum`, not a Rust enum, so parsing stays as
-    // tolerant as `build_schema_edit` already is. Empty means absent: the flat
-    // parameters are a one-release shim (#348) for a one-element `ops`, mutually
-    // exclusive with it.
-    #[serde(default)]
-    #[schemars(extend("enum" = ["add_values", "remove_values", "set_field", "remove_field"]))]
-    pub operation: String,
-
-    /// Deprecated: use `ops`.
-    #[serde(default)]
-    pub field: String,
-
-    /// Deprecated: use `ops`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub values: Option<Vec<String>>,
-
-    /// Deprecated: use `ops`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub definition: Option<FieldDefinitionInput>,
 
     /// Preview the change without writing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1695,8 +1577,8 @@ impl KbSearchServer {
                     "summary": summary,
                 });
                 if let [edit] = edits.as_slice() {
-                    // One op (the deprecated flat parameters always are one): its
-                    // field and resolved definition at the top level, as before #348.
+                    // A single-op batch keeps the pre-#348 response shape: its field
+                    // and resolved definition at the top level.
                     response["field"] = serde_json::json!(edit.field());
                     if let Some(definition) = definition_of(edit.field()) {
                         response["definition"] = definition;

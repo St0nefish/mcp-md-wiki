@@ -505,8 +505,8 @@ pub const VALUES_SENTINEL: &str = "$values";
 
 /// A field definition exactly as written in a schema file.
 ///
-/// Also doubles as the shape the `update_schema` MCP tool advertises for `set_field`'s
-/// `definition` parameter (see `mcp::FieldDefinitionInput`), via a derived
+/// Also doubles as the shape the `update_schema` MCP tool advertises for an op's
+/// `definition` (see `mcp::FieldPatchInput`), via a derived
 /// [`schemars::JsonSchema`] impl. `deny_unknown_fields` here becomes
 /// `additionalProperties: false` in that advertised schema, so a client's own
 /// validation — not just our runtime error — can catch a typo'd key.

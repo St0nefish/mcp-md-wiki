@@ -18,24 +18,18 @@ use crate::{
 
 /// `search`'s `filters` parameter as delivered by an MCP client.
 ///
-/// Same fix as [`FieldDefinitionInput`], applied to the same shape of bug: the old
-/// type here, `Option<serde_json::Map<String, serde_json::Value>>`, advertises no
-/// schema constraint at all (schemars emits `{}` for a bare `serde_json::Map`), so a
-/// calling model has no way to learn from the tool schema that a scalar means
-/// equality, an array means any-of, or that an object accepts
-/// `any_of`/`all_of`/`gte`/`lte`/`gt`/`lt`. It has to learn that from prose alone —
-/// and, per the same failure mode `FieldDefinitionInput` exists to cover, at least
-/// one client class responds to an under-specified object parameter by sending it
-/// JSON-encoded as a string instead, which the old `Option<Map<...>>` field rejected
-/// with a raw deserialize error rather than a caller-actionable one.
+/// A bare `serde_json::Map` would advertise no constraint at all (schemars emits
+/// `{}`), leaving a calling model to learn from prose alone that a scalar means
+/// equality, an array any-of, and an object `any_of`/`all_of`/`gte`/`lte`/`gt`/`lt`.
+/// Some clients also send an under-specified object parameter JSON-encoded as a
+/// string, so this type accepts that form too instead of failing with a raw
+/// deserialize error.
 ///
-/// Unlike `FieldDefinitionInput`, there is no existing typed Rust struct to delegate
-/// to for the advertised schema — `filters` is a map keyed by arbitrary caller-chosen
-/// field names, each valued by one of several shapes — so [`json_schema`] below
-/// builds that schema by hand instead of deriving it. Actual per-condition parsing
-/// still happens in `parse_field_filter`, unchanged: this type only fixes what the
-/// tool schema advertises and adds the same string-tolerance fallback, it does not
-/// duplicate that function's shape checking or its field-named error messages.
+/// `filters` is a map keyed by arbitrary caller-chosen field names, each valued by one
+/// of several shapes, so [`json_schema`] below builds the advertised schema by hand
+/// instead of deriving it. Per-condition parsing and its field-named error messages
+/// stay in `parse_field_filter`; this type only supplies the schema and the string
+/// fallback.
 ///
 /// [`json_schema`]: schemars::JsonSchema::json_schema
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +101,9 @@ impl schemars::JsonSchema for SearchFiltersInput {
     // value (#349, a key ending in `[]`): sub-field names mapped to the same
     // condition shapes, inlined rather than referenced so the schema stays
     // `$ref`-free (`tool_schema`, #288). A range bound may be a date string.
+    // That last branch is advertised as a bare object, not with the condition
+    // union repeated inside it (which would nearly double this schema's size);
+    // `parse_elem_filter` validates its sub-fields at run time.
     fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let scalar = serde_json::json!({ "type": ["string", "number", "boolean"] });
         let bound = serde_json::json!({ "type": ["number", "string"] });
@@ -129,10 +126,7 @@ impl schemars::JsonSchema for SearchFiltersInput {
             ]
         });
         let mut branches = condition["anyOf"].as_array().cloned().unwrap_or_default();
-        branches.push(serde_json::json!({
-            "type": "object",
-            "additionalProperties": condition
-        }));
+        branches.push(serde_json::json!({ "type": "object" }));
         schemars::json_schema!({
             "type": "object",
             "additionalProperties": { "anyOf": branches }

@@ -276,7 +276,7 @@ fn search_filters_advertises_as_a_typed_object() {
 fn search_filters_accepts_a_json_encoded_string_as_a_fallback() {
     // At least one real MCP client sends nested-object tool arguments as a
     // JSON-encoded string rather than an object, regardless of what the tool
-    // schema advertises (same failure mode `FieldDefinitionInput` exists to
+    // schema advertises (same failure mode `FieldPatchInput` exists to
     // cover — see #151). `SearchFiltersInput` must tolerate that as a fallback,
     // and the parsed result must behave identically to the equivalent object.
     let params: SearchParams = serde_json::from_value(serde_json::json!({
