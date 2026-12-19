@@ -93,6 +93,10 @@ jobs:
             echo "::notice::#${PR} is not armed for auto-merge; ci-slow runs only on armed PRs."
             exit 0
           fi
+          if [[ "$(jq -r '.head.repo.full_name' <<<"$pr")" != "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::#${PR} comes from a fork; the slow tier runs on self-hosted runners and never runs fork code."
+            exit 1
+          fi
           head=$(jq -r '.head.sha' <<<"$pr")
           if [[ "$(latest_status "$head" ci-slow)" == success* ]]; then
             echo "::notice::${head} already has ci-slow success; nothing to do."
