@@ -180,7 +180,7 @@ enum Commands {
     /// Fetch and fast-forward the existing KB clone from its remote, then index what changed
     ///
     /// The same fetch + ff-only merge the push webhook and `POST /admin/sync` run
-    /// (needs `source.git_url`; the token comes from `source.git_token_env`). With no
+    /// (needs `GIT_URL`; the token comes from `source.git_token_env`). With no
     /// worker in this process, the pull is followed by the `index` subcommand's
     /// incremental reconcile, which picks up exactly the files the pull changed.
     GitPull,

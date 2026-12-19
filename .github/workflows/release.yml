@@ -24,8 +24,8 @@ name: Release
 #             image + SHA256SUMS, uploaded to the release
 #   notes     an empty release body gets CHANGELOG.md's [Unreleased] section (or
 #             GitHub's generated notes, if that is empty)
-#   deploy    (environment `release`, holds WATCHTOWER_ATLAS_TOKEN) Watchtower on atlas
-#             pulls the new :latest
+#   deploy    (environment `release`, holds WATCHTOWER_ATLAS_TOKEN) Watchtower on the
+#             deployment host pulls the new :latest
 #   arm64     dispatches arm64-image.yml for the released commit (a separate run)
 #   roll      as the App: open and arm the PR moving master's version to the next patch,
 #             unless master's version already moved

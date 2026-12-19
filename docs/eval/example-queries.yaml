@@ -1,0 +1,42 @@
+# Example query file for `mcp-md-wiki eval`.
+#
+# Every `expect_paths` / `expect_any` value below is a PLACEHOLDER: replace it
+# with a real repo-relative document path from your own knowledge base before
+# this file means anything. Run it with:
+#
+#   mcp-md-wiki eval --queries docs/eval/example-queries.yaml
+#
+# The command runs each query through the same search core the server uses,
+# with your deployed `search`/`reranking` config, and reports recall@k and MRR.
+# Re-run it after changing `search.*`, `reranking.*`, `chunking.*` or the
+# embedding model to see whether retrieval got better or worse. See the module
+# documentation in `src/eval.rs` for the full schema and the metric definitions.
+#
+# A useful case pairs a query a real user would type with the document(s) you
+# already know are the right answer. One kind worth including: a document whose
+# identifying term (a host name, project or product name) appears in its title
+# or an ancestor heading but not in the body of a nested section. With
+# `chunking.prepend_heading_path` on (the default) every chunk carries its
+# heading breadcrumb, so a query naming that term plus the section's topic
+# should still find it; the sparse retrieval arm cannot recover such a chunk on
+# its own because it only matches terms present in the chunk text.
+
+cases:
+  # Every path listed must be retrieved (AND semantics).
+  - query: "gpu backends for the embedding service"
+    expect_paths:
+      - guides/embedding-service.md # PLACEHOLDER
+
+  # At least one path listed must be retrieved (OR semantics): use it when
+  # several documents are equally good answers.
+  - query: "backup schedule"
+    expect_any:
+      - operations/backups.md # PLACEHOLDER
+      - operations/disaster-recovery.md # PLACEHOLDER
+
+  # Optional `filters` use the same shape as the `search` CLI subcommand.
+  - query: "reset the qdrant collection"
+    expect_paths:
+      - troubleshooting/qdrant-reset.md # PLACEHOLDER
+    filters:
+      type: guide

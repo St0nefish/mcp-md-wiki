@@ -17,7 +17,13 @@ enough for anything making a factual claim about behavior.
 - [ ] `cargo fmt -- --check` and `cargo clippy --all-targets -- -D warnings` pass
       (the pre-commit hook from `./scripts/setup-dev.sh` runs both automatically)
 - [ ] `cargo test` passes
+- [ ] `cargo audit` and `cargo deny check` are clean, or the PR deals with the advisory
+      (see "Dependency advisories" in `CONTRIBUTING.md`)
+- [ ] `CHANGELOG.md` has an entry under `[Unreleased]` for any user-visible change
+      (behaviour, a tool parameter or response field, a config key or default, an
+      upgrade or reindex consequence)
+- [ ] Docs updated in the same change: whichever of `README.md`, `docs/`, `deploy/`,
+      `deploy/config.example.yaml` and `assets/mcp/` describe what changed (the full
+      list is in `CONTRIBUTING.md`)
 - [ ] If `deploy/config.example.yaml` changed, it still deserializes against
       `src/config.rs` (the pre-commit hook checks this for you)
-- [ ] Docs updated if this changes user-facing behavior, a config default, or an MCP
-      tool's contract
