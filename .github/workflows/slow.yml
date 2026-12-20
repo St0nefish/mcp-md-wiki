@@ -8,8 +8,10 @@ run-name: CI slow (PR #${{ inputs.pr }})
 #   gh workflow run slow.yml --ref master -f pr=<n>
 #
 #   prepare      refuse any ref but master; the PR must be open, into master and armed;
-#                pin its head; skip a head that already has `ci-slow` success; WAIT for
-#                `ci-fast` on that head (red -> `ci-slow` failure, nothing built); pin
+#                pin its head; skip a head that already has `ci-slow` success; require
+#                `ci-fast` finished on that head (still running -> return, nothing posted:
+#                the end of the `CI fast` run dispatches this again, slow-trigger.yml;
+#                red -> `ci-slow` failure, nothing built); pin
 #                master and merge the head onto it (.github/scripts/merge-tree.sh — the
 #                tree GitHub's merge commit will have); post `ci-slow` pending
 #   integration  checks.yml `qdrant-integration` on that merge } only when a code path
@@ -42,9 +44,6 @@ concurrency:
 
 permissions:
   contents: read
-
-env:
-  CI_FAST_TIMEOUT: "1800"
 
 jobs:
   prepare:
@@ -97,7 +96,7 @@ jobs:
       - name: Install runner tools
         run: .github/scripts/ensure-tools.sh git jq gh
 
-      - name: Pin the PR, wait for ci-fast, merge onto master
+      - name: Pin the PR, check ci-fast, merge onto master
         id: pin
         env:
           GH_TOKEN: ${{ github.token }}
@@ -135,31 +134,29 @@ jobs:
           fork=$(jq -r '(.head.repo.full_name // "") != "'"$GITHUB_REPOSITORY"'"' <<<"$pr")
           out fork "$fork"
 
-          # ci-fast first: no slow run on a head that fails the fast tier.
-          deadline=$((SECONDS + CI_FAST_TIMEOUT))
-          while [[ "$fork" != true ]]; do
+          # ci-fast first: no slow run on a head that fails the fast tier. Never waited for
+          # here: this job holds one of the repository's two self-hosted runners, and
+          # ci-fast's own jobs need one too (a deadlock when both are held by waiting
+          # slow runs). While ci-fast is unfinished, return; slow-trigger.yml dispatches
+          # this again when the `CI fast` run completes. A fork head has no ci-fast run
+          # (it runs below, with the slow tier), so it never waits.
+          if [[ "$fork" != true ]]; then
             run=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${head}/check-runs?check_name=ci-fast&filter=latest" \
               --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last // empty
                     | "\(.status) \(.conclusion)"')
             case "$run" in
-              "completed success") echo "ci-fast passed on ${head}"; break ;;
+              "completed success") echo "ci-fast passed on ${head}" ;;
               completed*)
                 post_status "$head" ci-slow failure "ci-fast ${run#completed } on ${head:0:7}; slow tier not run"
                 echo "::error::ci-fast is '${run#completed }' on ${head}."
                 exit 1
                 ;;
+              *)
+                echo "::notice::ci-fast has not finished on ${head} (${run:-not started}); the end of its run dispatches the slow tier again."
+                exit 0
+                ;;
             esac
-            if ((SECONDS >= deadline)); then
-              post_status "$head" ci-slow failure "ci-fast did not finish on ${head:0:7} within ${CI_FAST_TIMEOUT}s"
-              exit 1
-            fi
-            if [[ "$(pr_json | jq -r '.head.sha')" != "$head" ]]; then
-              echo "::notice::#${PR} moved off ${head}; the new head has its own run."
-              exit 0
-            fi
-            echo "waiting for ci-fast on ${head} (${run:-not started})"
-            sleep 15
-          done
+          fi
 
           git fetch --quiet --no-tags origin "+refs/heads/master:refs/remotes/origin/master"
           base=$(git rev-parse origin/master)
