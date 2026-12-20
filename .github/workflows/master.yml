@@ -58,7 +58,7 @@ permissions:
 
 jobs:
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     permissions:
       contents: read
@@ -78,6 +78,9 @@ jobs:
           # dev-version.sh counts first-parent commits since the latest release tag.
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh git jq gh
 
       # fetch-depth: 0 fetched every branch, master included.
       - name: Refuse a commit that is not on master
@@ -173,7 +176,7 @@ jobs:
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
       (needs.prepare.outputs.mode == 'inherit' || needs.build.result == 'success')
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 30
     permissions:
       contents: read
@@ -190,6 +193,11 @@ jobs:
           ref: ${{ needs.prepare.outputs.commit }}
           sparse-checkout: .github/scripts
           persist-credentials: false
+
+      # The docker CLI and buildx plugin talk to the dind sidecar (DOCKER_HOST); `buildx
+      # imagetools` needs no builder, so none is created.
+      - name: Install the docker CLI
+        run: .github/scripts/ensure-tools.sh docker jq gh
 
       - name: Login to GHCR
         uses: docker/login-action@v3
@@ -262,7 +270,7 @@ jobs:
     needs: [prepare, fallback]
     if: >-
       !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.mode != 'none'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 30
     permissions:
       contents: read
@@ -274,6 +282,9 @@ jobs:
           ref: ${{ needs.prepare.outputs.commit }}
           sparse-checkout: .github/scripts
           persist-credentials: false
+
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh jq gh
 
       - name: Post the verified status
         env:
@@ -318,7 +329,7 @@ jobs:
 
   rolls:
     needs: [prepare]
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 5
     permissions:
       contents: write # --delete-branch
@@ -328,6 +339,9 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
+
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh gh jq
 
       # A roll PR (release/roll-v<next>) is obsolete once master's version reaches
       # <next> some other way — typically a hand minor/major bump, which also makes the

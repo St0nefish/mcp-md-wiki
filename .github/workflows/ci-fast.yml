@@ -12,9 +12,9 @@ name: CI fast
 #            `ci-fast`
 #   ci-fast  the required check; never skipped, every needed job named explicitly
 #
-# Runs the PR's own copy of this file. The owner's same-repo PRs run the cargo checks on
-# the self-hosted runners; everyone else's (contributors, bots) on GitHub-hosted ones, so
-# an unreviewed PR's code never runs on the self-hosted runners.
+# Runs the PR's own copy of this file, every job on the self-hosted Linux runners (atlas).
+# A PR's own copy can name any runner, so what keeps an outside contributor's code off
+# them is GitHub's fork-PR approval, not this file.
 
 on:
   pull_request:
@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
@@ -51,12 +51,15 @@ jobs:
           echo "code=${code}" | tee -a "$GITHUB_OUTPUT"
 
   lint:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh git curl shellcheck
 
       - name: shellcheck
         run: |
@@ -103,12 +106,11 @@ jobs:
     with:
       fast: true
       integration: false
-      runner: ${{ (github.event.pull_request.user.login == 'St0nefish' && github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
 
   ci-fast:
     needs: [changes, lint, checks]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 5
     steps:
       - name: Require every job to have passed

@@ -43,7 +43,7 @@ env:
 
 jobs:
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 45
     permissions:
       contents: read
@@ -66,6 +66,9 @@ jobs:
       - uses: actions/checkout@v7 # zizmor: ignore[artipacked] read-only token; merge-tree.sh fetches, and nothing uploads the workspace
         with:
           fetch-depth: 0
+
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh git jq gh
 
       - name: Pin the PR, wait for ci-fast, merge onto master
         id: pin
@@ -178,7 +181,7 @@ jobs:
       - integration
       - image
     if: always() && needs.prepare.outputs.found == 'true'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     permissions:
       contents: read
@@ -189,6 +192,9 @@ jobs:
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
+
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh jq gh
 
       - name: Post ci-slow
         env:

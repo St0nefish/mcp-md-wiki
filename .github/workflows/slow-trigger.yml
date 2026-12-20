@@ -20,7 +20,7 @@ permissions:
 jobs:
   dispatch:
     if: github.event.action == 'auto_merge_enabled' || github.event.pull_request.auto_merge != null
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 5
     steps:
       - name: Dispatch slow.yml on master for this PR

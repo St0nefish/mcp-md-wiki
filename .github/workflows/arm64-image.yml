@@ -8,10 +8,13 @@ name: arm64 image
 #   gh workflow run arm64-image.yml --ref master                 # the latest release
 #   gh workflow run arm64-image.yml --ref master -f sha=<commit> # any commit on master
 #
-# Built natively on GitHub's hosted arm64 runner (free for a public repo; no QEMU) and
-# smoke-tested there with the same script every amd64 build passes. It is otherwise NOT
-# tested: the commit's amd64 image passed ci-slow (or master.yml's fallback), but this
-# arm64 build of it is checked only by the smoke test.
+# Built on the self-hosted amd64 runners under QEMU emulation (no GitHub-hosted runner):
+# the job registers qemu-aarch64 in the runner's dind sidecar (binfmt_misc is per user
+# namespace there, so this touches neither the atlas host nor another repo's sidecar),
+# then builds and smoke-tests the image with the same script every amd64 build passes,
+# both emulated. Slow (the release compile runs under QEMU), hence the long timeout. It
+# is otherwise NOT tested: the commit's amd64 image passed ci-slow (or master.yml's
+# fallback), but this arm64 build of it is checked only by the smoke test.
 #
 # Tags are single-platform and separate from the amd64 tags — never added to `:latest`,
 # `:dev` or `:sha-<commit>`, because rewriting those indexes would change their digests
@@ -41,8 +44,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    runs-on: self-hosted
+    timeout-minutes: 300
     permissions:
       contents: read
       packages: write
@@ -50,6 +53,29 @@ jobs:
       - uses: actions/checkout@v7 # zizmor: ignore[artipacked] read-only token; the next step fetches, and nothing uploads the workspace
         with:
           fetch-depth: 0
+
+      # The docker CLI and buildx plugin talk to the dind sidecar (DOCKER_HOST). Runs from
+      # the workflow's (master's) checkout, before the commit being built is checked out.
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh docker jq curl
+
+      # Registers qemu-aarch64 (F flag: the interpreter is loaded at registration, so it
+      # also works inside the buildx builder's containers) in the dind sidecar's own
+      # binfmt_misc. Idempotent; the image is pinned by digest (tonistiigi/binfmt
+      # qemu-v10.2.3).
+      - name: Register arm64 emulation in the dind sidecar
+        env:
+          BINFMT_IMAGE: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+        run: |
+          docker run --rm --privileged \
+            --name "ci-mcp-md-wiki-${GITHUB_JOB}-binfmt-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --label ci.repo=mcp-md-wiki --label "ci.job=${GITHUB_JOB}" --label "ci.run=${GITHUB_RUN_ID}" \
+            "$BINFMT_IMAGE" --install arm64
+          got=$(docker run --rm --platform linux/arm64 \
+            --name "ci-mcp-md-wiki-${GITHUB_JOB}-archcheck-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            alpine:3.21 uname -m)
+          [[ "$got" == aarch64 ]] || { echo "::error::arm64 emulation not working (uname -m: ${got})"; exit 1; }
+          echo "arm64 emulation ok"
 
       - name: Resolve the commit and its tags
         id: resolve

@@ -132,9 +132,10 @@ release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, no
 - **Required checks: exactly `ci-fast` and `ci-slow`**, both pinned to GitHub Actions
   (integration 15368). `ci-fast` is the fan-in job of `ci-fast.yml` (`pull_request`,
   the PR's own copy): lint always, the `checks.yml` fast tier when a code path
-  changed — on the self-hosted runners for the owner's same-repo PRs, on
-  GitHub-hosted ones for everyone else's, so an unreviewed PR's code never runs on the
-  self-hosted runners. `ci-slow` is a **commit status** posted only by `slow.yml`,
+  changed — every job on the self-hosted runners, for every PR. A PR's own copy of the
+  workflow could name any runner anyway, so what keeps an outside contributor's code off
+  them is the repo's fork-PR approval policy (`all_external_contributors`), not the
+  workflow. `ci-slow` is a **commit status** posted only by `slow.yml`,
   which `slow-trigger.yml` (`pull_request_target`, master's copy) dispatches with
   `--ref master` when a PR is armed or an armed PR gets a new head: a PR cannot change
   how it is slow-tested, and a skipped job can never satisfy it. `slow.yml` waits for
