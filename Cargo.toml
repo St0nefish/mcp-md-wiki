@@ -67,7 +67,7 @@ serde_json = "1"
 # carries one YAML implementation. Default features off, and the `comments` feature
 # on only because rumdl enables it for the same crate (Cargo unifies features);
 # `yaml.rs` turns comment emission off; only (de)serialization is used.
-serde-saphyr = { version = "=2.1.1", default-features = false, features = ["serialize", "deserialize", "comments"] }
+serde-saphyr = { version = "=2.2.0", default-features = false, features = ["serialize", "deserialize", "comments"] }
 
 # JSON Schema generation for MCP-facing types that live outside src/mcp.rs (e.g.
 # schema.rs's RawFieldDef, advertised as the `update_schema` `definition` parameter).
