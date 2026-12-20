@@ -54,6 +54,11 @@ on:
         type: boolean
         required: false
         default: true
+      runner:
+        description: "Runner for lint and test (qdrant-integration is always self-hosted); ci-fast.yml passes ubuntu-latest for anyone but the owner"
+        type: string
+        required: false
+        default: self-hosted
 
 permissions:
   contents: read
@@ -72,7 +77,7 @@ env:
 jobs:
   lint:
     if: inputs.fast
-    runs-on: self-hosted
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       # Merge mode checks out the pinned master commit, so the merge script that runs
@@ -172,7 +177,7 @@ jobs:
 
   test:
     if: inputs.fast
-    runs-on: self-hosted
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -228,7 +233,8 @@ jobs:
   # those.
   qdrant-integration:
     if: inputs.integration
-    # The job needs a Docker daemon (the runner's dind sidecar) to start Qdrant on.
+    # Always self-hosted, whatever `runner` says: the job needs a Docker daemon
+    # (host socket or dind sidecar) to start Qdrant on.
     runs-on: self-hosted
     timeout-minutes: 30
     # Blocking as of #133. Three separate things had to be true first, and all
