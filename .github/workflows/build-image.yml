@@ -170,7 +170,7 @@ jobs:
           fi
 
   # One build per architecture (amd64 only, on the self-hosted runners; arm64 is built
-  # separately, under emulation on the same runners, by arm64-image.yml). Each
+  # separately, natively on a GitHub-hosted arm64 runner, by arm64-image.yml). Each
   # pushes its image by digest only — no tag — and hands the digest to `merge`, which is
   # the only job that names anything.
   build:
