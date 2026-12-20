@@ -1,30 +1,63 @@
 name: CI slow trigger
 
-# Starts slow.yml for a PR when it is armed for auto-merge (`auto_merge_enabled`), or
-# when an armed PR gets a new head (`synchronize`, `reopened`).
+# Starts slow.yml for a PR when it is armed for auto-merge (`auto_merge_enabled`), and when
+# a `CI fast` run finishes on the head of an armed PR (`workflow_run`: a new head, a
+# re-run, a reopened PR).
 #
-# pull_request_target, and nothing but a dispatch: pull_request_target runs MASTER's copy
-# of this file, and the dispatch names `--ref master`, so a PR cannot change how its slow
-# tier is started or what it runs. NEVER check out or run PR code here — this event's
-# token can write to the repo even for a fork's PR. A workflow_dispatch made with
+# No pull_request_target: since 2026-12-02 GitHub blocks that event by default in public
+# repositories (every run here was a startup_failure from then on). Instead:
+#   - `pull_request` (auto_merge_enabled), same-repo PRs only: the PR's own copy of this
+#     file runs, but the dispatch names `--ref master`, so whatever the copy says, the slow
+#     tier that runs is master's slow.yml, which re-checks that the PR is open and armed.
+#     A fork's or Dependabot's `pull_request` token is read-only and cannot dispatch, so
+#     the job skips those.
+#   - `workflow_run` ("CI fast" completed): runs MASTER's copy, for any PR, forks included.
+#     The armed PR is looked up by the run's head SHA.
+# So a fork's or Dependabot's PR armed AFTER its ci-fast finished is not started
+# automatically: run `gh workflow run slow.yml --ref master -f pr=<n>` (or re-run its
+# ci-fast). NEVER check out or run PR code here. A workflow_dispatch made with
 # GITHUB_TOKEN is the one GITHUB_TOKEN event that does start a run.
 
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers] deliberate, see the header: runs the default-branch copy, only dispatches slow.yml, never checks out PR code
+  pull_request:
     branches: [master]
-    types: [auto_merge_enabled, synchronize, reopened]
+    types: [auto_merge_enabled]
+  workflow_run: # zizmor: ignore[dangerous-triggers] deliberate, see the header: runs the default-branch copy, only dispatches slow.yml, never checks out PR code
+    workflows: ["CI fast"]
+    types: [completed]
 
 permissions:
   actions: write
+  pull-requests: read
 
 jobs:
   dispatch:
-    if: github.event.action == 'auto_merge_enabled' || github.event.pull_request.auto_merge != null
+    if: >-
+      github.event_name == 'workflow_run' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: self-hosted
     timeout-minutes: 5
     steps:
       - name: Dispatch slow.yml on master for this PR
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: gh workflow run slow.yml --ref master --repo "$GITHUB_REPOSITORY" -f pr="$PR"
+          EVENT: ${{ github.event_name }}
+          PR_FROM_EVENT: ${{ github.event.pull_request.number }}
+          RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [[ "$EVENT" == workflow_run ]]; then
+            # The open, armed PR whose current head this ci-fast run tested. Looked up by
+            # head SHA: the event's own pull_requests list is empty for a fork's PR.
+            pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --base master --state open --limit 200 \
+                   --json number,headRefOid,autoMergeRequest \
+                   --jq "[.[] | select(.headRefOid == \"${RUN_HEAD}\" and .autoMergeRequest != null)] | first | .number // empty")
+            if [[ -z "$pr" ]]; then
+              echo "no open, armed PR has head ${RUN_HEAD}; nothing to dispatch."
+              exit 0
+            fi
+          else
+            pr=$PR_FROM_EVENT
+          fi
+          gh workflow run slow.yml --ref master --repo "$GITHUB_REPOSITORY" -f pr="$pr"
+          echo "dispatched slow.yml for #${pr}"
