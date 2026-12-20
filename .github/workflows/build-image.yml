@@ -61,7 +61,7 @@ permissions:
 jobs:
   # Decides whether to build at all, before any runner spends time on a compile.
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     permissions:
       contents: read
@@ -103,6 +103,10 @@ jobs:
       # The caller's (master's) copy, before the merge can rewrite the checkout.
       - name: Keep the pipeline scripts aside
         run: rm -rf "${RUNNER_TEMP}/ci-scripts" && cp -R .github/scripts "${RUNNER_TEMP}/ci-scripts"
+
+      # The docker CLI (`buildx imagetools`, for image-digest.sh) talks to the dind sidecar.
+      - name: Install runner tools
+        run: '"${RUNNER_TEMP}/ci-scripts/ensure-tools.sh" git jq docker'
 
       - name: Merge the PR onto the pinned master
         if: inputs.head-sha != ''
@@ -165,8 +169,8 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # One native build per architecture (amd64 only, on the self-hosted runners; a native
-  # arm64 build would use GitHub's hosted `ubuntu-24.04-arm` runner, never QEMU). Each
+  # One build per architecture (amd64 only, on the self-hosted runners; arm64 is built
+  # separately, under emulation on the same runners, by arm64-image.yml). Each
   # pushes its image by digest only — no tag — and hands the digest to `merge`, which is
   # the only job that names anything.
   build:
