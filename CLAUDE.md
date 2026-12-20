@@ -135,8 +135,10 @@ release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, no
   changed — on the self-hosted runners for the owner's same-repo PRs, on
   GitHub-hosted ones for everyone else's, so an unreviewed PR's code never runs on the
   self-hosted runners. `ci-slow` is a **commit status** posted only by `slow.yml`,
-  which `slow-trigger.yml` (`pull_request_target`, master's copy) dispatches with
-  `--ref master` when a PR is armed or an armed PR gets a new head: a PR cannot change
+  which `slow-trigger.yml` dispatches with `--ref master` when a PR is armed
+  (`pull_request` `auto_merge_enabled`, same-repo PRs) or `CI fast` finishes on an armed
+  PR's head (`workflow_run`, master's copy; GitHub blocks `pull_request_target` in
+  public repos since 2026-12-02): a PR cannot change
   how it is slow-tested, and a skipped job can never satisfy it. `slow.yml` waits for
   `ci-fast` on the same head (red `ci-fast` -> `ci-slow` failure, nothing built),
   merges the head onto current `master` (`.github/scripts/merge-tree.sh`, fixed
