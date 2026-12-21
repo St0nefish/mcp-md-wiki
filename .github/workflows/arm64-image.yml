@@ -51,7 +51,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7 # zizmor: ignore[artipacked] read-only token; the next step fetches, and nothing uploads the workspace
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked] read-only token; the next step fetches, and nothing uploads the workspace
         with:
           fetch-depth: 0
 
@@ -126,7 +126,7 @@ jobs:
       # the shared ci-tools action. A commit whose `:sha-<commit>-arm64` already exists is
       # not rebuilt; its tags are re-applied, so `:latest-arm64` can catch up.
       - name: Build, smoke-test and tag
-        uses: St0nefish/ci-tools/actions/image-arch@v0.7.1
+        uses: St0nefish/ci-tools/actions/image-arch@71f70a95fdcc48ef837936e0865798a8cfe7515c # v0.7.1
         with:
           image: ${{ steps.inputs.outputs.image }}
           commit: ${{ steps.resolve.outputs.commit }}

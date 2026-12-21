@@ -97,7 +97,7 @@ jobs:
 
       # Credentials persisted (read-only token): the guards below fetch and `git ls-remote`.
       - name: Checkout the tagged commit
-        uses: actions/checkout@v7 # zizmor: ignore[artipacked] credentials kept on purpose (see above)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked] credentials kept on purpose (see above)
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -161,7 +161,7 @@ jobs:
         run: .github/scripts/changelog-section.sh Unreleased CHANGELOG.md
 
       - name: Login to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -227,12 +227,12 @@ jobs:
     steps:
       # Credentials persisted (read-only token): the highest-tag guard runs `git ls-remote`.
       # The smoke test script and the Qdrant pin it reads, as of the released commit.
-      - uses: actions/checkout@v7 # zizmor: ignore[artipacked] credentials kept on purpose (see above)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked] credentials kept on purpose (see above)
         with:
           ref: ${{ github.sha }}
 
       - name: Login to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -285,7 +285,7 @@ jobs:
       DIGEST: ${{ needs.check.outputs.digest }}
     steps:
       - name: Login to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -342,7 +342,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -421,6 +421,7 @@ jobs:
   # roll branch/PR is reused. Only after everything shipped: until then master keeps
   # X.Y.Z, so a failed release is fixed and re-released under the same version.
   roll:
+    environment: release # holds the App key and release-only secrets; master and v* only
     needs: [check, image, binaries, notes, deploy]
     if: ${{ !cancelled() && needs.check.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
     runs-on: self-hosted
@@ -430,7 +431,7 @@ jobs:
       # workflow, so the roll PR would never get ci-fast or ci-slow.
       - name: Generate App token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
@@ -438,7 +439,7 @@ jobs:
           permission-pull-requests: write
 
       # The App token is kept in the checkout's config so the push below is the App's.
-      - uses: actions/checkout@v7 # zizmor: ignore[artipacked] the App token is kept for the push
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked] the App token is kept for the push
         with:
           ref: master
           fetch-depth: 0
