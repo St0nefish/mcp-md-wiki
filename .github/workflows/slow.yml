@@ -89,7 +89,7 @@ jobs:
               (.head.repo.full_name // "") == $repo or .auto_merge.enabled_by.login == "St0nefish"' >/dev/null ||
             { echo "::error::#${PR} is a fork's PR not armed by St0nefish; refusing to run it."; exit 1; }
 
-      - uses: actions/checkout@v7 # zizmor: ignore[artipacked] read-only token; merge-tree.sh fetches, and nothing uploads the workspace
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -218,7 +218,7 @@ jobs:
       statuses: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
