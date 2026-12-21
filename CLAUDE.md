@@ -124,11 +124,11 @@ release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, no
                                   on atlas -> arm64 build + roll PR (next patch), as the App
 ```
 
-- Work on a branch and open a PR against `master`. Opening an owner PR arms
-  merge-commit auto-merge (`auto-merge.yml`, as the `stonefish-ci` GitHub App,
-  owner-authored PRs only — never `GITHUB_TOKEN`, whose events start no workflow). A
-  contributor's PR is never armed automatically: the owner arming it is the approval
-  to run `ci-slow` on it.
+- Work on a branch and open a PR against `master`. Whoever opens a PR arms native
+  merge-commit auto-merge right away (`gh pr merge <n> --auto --merge`, no `--subject`
+  or `--body`); roll PRs arm themselves. A contributor's or Dependabot's PR is armed
+  only by the owner: arming it is the approval to run `ci-slow` on it. pr-gate posts a
+  `pr-gate/approval` check on each PR.
 - **Required checks: exactly `ci-fast` and `ci-slow`**, both pinned to GitHub Actions
   (integration 15368). `ci-fast` is the fan-in job of `ci-fast.yml` (`pull_request`,
   the PR's own copy): lint always, the `checks.yml` fast tier when a code path
