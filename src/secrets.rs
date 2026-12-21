@@ -2,7 +2,8 @@
 //! support (#332).
 //!
 //! Each secret is named by config (`source.git_token_env`, `webhook.secret_env`,
-//! `mcp.bearer_token_env`, `embedding.api_key_env`, `reranking.api_key_env`) and is
+//! `mcp.bearer_token_env`, `mcp.tokens[].secret_env`, `embedding.api_key_env`,
+//! `reranking.api_key_env`, `contradictions.judge_api_key_env`) and is
 //! read as `<name>`, or from the file named by `<name>_FILE`. The lookup is
 //! `oauth_resource_server::env::config_value_from_env`, not `secret_from_env`: a set
 //! `<name>` comes back exactly as set — untrimmed, and an empty one as `Some("")` — so
