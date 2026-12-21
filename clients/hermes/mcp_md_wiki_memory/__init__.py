@@ -73,6 +73,15 @@ def call_tool(url, token, name, arguments, timeout=8.0, opener=None):
 # --- shared:end ---
 
 
+def _timeout_seconds(value, default=8.0):
+    """A usable positive timeout, or the default (the provider fails open, never at load)."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return default
+    return seconds if seconds > 0 else default  # NaN and <= 0 fall through to the default
+
+
 class McpMdWikiMemory(MemoryProvider):
     """Memory provider backed by an mcp-md-wiki server."""
 
@@ -81,7 +90,7 @@ class McpMdWikiMemory(MemoryProvider):
     def __init__(self, url=None, token=None, timeout=None, opener=None):
         self._url = url or os.environ.get("MCP_MD_WIKI_URL", "")
         self._token = token or os.environ.get("MCP_MD_WIKI_TOKEN", "")
-        self._timeout = float(timeout or os.environ.get("MCP_MD_WIKI_TIMEOUT", "8"))
+        self._timeout = _timeout_seconds(timeout or os.environ.get("MCP_MD_WIKI_TIMEOUT"))
         self._opener = opener
         self.agent_context = "primary"
 
