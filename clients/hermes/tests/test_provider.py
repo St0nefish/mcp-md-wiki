@@ -1,8 +1,10 @@
 import io
 import json
+import os
 import sys
 import types
 import unittest
+from unittest import mock
 import urllib.error
 
 # Hermes supplies agent.memory_provider; stand in for it.
@@ -92,6 +94,13 @@ class ProviderTests(unittest.TestCase):
     def test_the_token_never_appears_in_an_error(self):
         down = provider(Recorder(error=urllib.error.URLError("secret-token in message")))
         self.assertNotIn("secret-token", down.handle_tool_call("memory_search", {"query": "x"}))
+
+    def test_an_unusable_timeout_in_the_environment_falls_back_to_the_default(self):
+        for bad in ("abc", "", "0", "-5", "nan"):
+            with mock.patch.dict(os.environ, {"MCP_MD_WIKI_TIMEOUT": bad}):
+                self.assertEqual(McpMdWikiMemory("u", "t")._timeout, 8.0, bad)
+        with mock.patch.dict(os.environ, {"MCP_MD_WIKI_TIMEOUT": "2.5"}):
+            self.assertEqual(McpMdWikiMemory("u", "t")._timeout, 2.5)
 
 
 if __name__ == "__main__":
