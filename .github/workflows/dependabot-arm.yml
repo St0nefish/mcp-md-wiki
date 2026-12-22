@@ -1,0 +1,48 @@
+# Turns on auto-merge for Dependabot PRs, which cannot arm themselves.
+#
+# Safe to arm early: an arm by st0nefish-ci is not an owner arm, so pr-gate
+# grants nothing for it. The merge still waits for the reviewer App's APPROVE
+# and for CI. Only master is armed, because only master is gated.
+#
+# On a schedule, not pull_request_target: GitHub blocks that event by default in
+# public repos. It never checks out or runs PR code, and must not start to.
+name: dependabot-arm
+
+on:
+  schedule:
+    - cron: "7/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependabot-arm
+
+jobs:
+  arm:
+    runs-on: ubuntu-latest
+    environment: release # holds the App key; master and v* only
+    timeout-minutes: 5
+    steps:
+      - name: Generate App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Enable auto-merge on unarmed Dependabot PRs
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          prs=$(gh pr list --state open --base master --author app/dependabot --limit 100 \
+            --json number,isCrossRepository,autoMergeRequest \
+            --jq '.[] | select((.isCrossRepository | not) and .autoMergeRequest == null) | .number')
+          failed=0
+          for pr in $prs; do
+            gh pr merge --auto --merge "$pr" || failed=1
+          done
+          exit "$failed"
