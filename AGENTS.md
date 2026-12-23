@@ -98,7 +98,7 @@ spec `dev/tools/merge-train-pattern.md`):**
 - Release is MANUAL and owner-only: `gh release create vX.Y.Z --target <verified master sha> --title vX.Y.Z --notes ""`.
 - The tag must equal `Cargo.toml`'s version, and `CHANGELOG.md` `[Unreleased]` must be non-empty (it becomes the notes).
 - Only a commit with a `verified` success status can be released.
-- The release workflow never builds: it promotes the tested `:sha-` image (amd64 + arm64) to `:vX.Y.Z` + `:latest`, publishes the binary, deploys via Watchtower to atlas, then opens and arms a roll PR bumping to the next patch.
+- The release workflow never builds: it promotes the tested `:sha-` image (amd64) to `:vX.Y.Z` + `:latest`, publishes the binary, deploys via Watchtower to atlas, then opens and arms a roll PR bumping to the next patch.
 - Master's `Cargo.toml` always holds the NEXT version; a minor/major bump is made by hand in the PR that warrants it.
 - `:latest` = last release; `:dev` = every master merge.
 
@@ -121,7 +121,7 @@ push to master ──────► master.yml: tree tested -> :sha-<commit>, :
                                   docs-only -> inherits the parent's :sha- and `verified`
 owner: gh release create vX.Y.Z --target <full sha> --title vX.Y.Z --notes ""
 release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, notes -> Watchtower
-                                  on atlas -> arm64 build + roll PR (next patch), as the App
+                                  on atlas -> roll PR (next patch), as the App
 ```
 
 - Work on a branch and open a PR against `master`. Whoever opens a PR arms native
@@ -131,9 +131,8 @@ release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, no
 - **Required checks: exactly `ci-fast`, `ci-slow` and `pr-gate/approval`**, the first two
   pinned to GitHub Actions (integration 15368). `ci-fast` is the fan-in job of `ci-fast.yml` (`pull_request`,
   the PR's own copy): lint always, the `checks.yml` fast tier when a code path
-  changed — on the self-hosted runners for the owner's same-repo PRs, on
-  GitHub-hosted ones for everyone else's, so an unreviewed PR's code never runs on the
-  self-hosted runners. `ci-slow` is a **commit status** posted only by `slow.yml`,
+  changed, every job on the self-hosted runners (no Linux job uses a GitHub-hosted one;
+  lint's `no-hosted-linux` step enforces it). `ci-slow` is a **commit status** posted only by `slow.yml`,
   which `slow-trigger.yml` dispatches with `--ref master` when a PR is armed
   (`pull_request` `auto_merge_enabled`, same-repo PRs) or `CI fast` finishes on an armed
   PR's head (`workflow_run`, master's copy; GitHub blocks `pull_request_target` in
@@ -201,10 +200,9 @@ release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, no
   merge commit, each reported by its own outcome, not just "merged". A green
   `master.yml` run with `:sha-<commit>` and `verified` is the signal the commit is
   releasable. **Watching a release** is a separate watch: `release.yml`'s `check` →
-  `image`/`binaries`/`notes` → `deploy` → `arm64` + `roll`, and it is not done until
-  Watchtower reports `failed: 0`, `:latest` actually moved to the new digest, the roll
-  PR (if any) has merged, and the `arm64-image.yml` run it dispatched has tagged
-  `:latest-arm64`.
+  `image`/`binaries`/`notes` → `deploy` → `roll`, and it is not done until
+  Watchtower reports `failed: 0`, `:latest` actually moved to the new digest and
+  the roll PR (if any) has merged.
 - `fix #N` in the merge commit auto-closes GitHub issues.
 - Branches auto-delete after merge.
 - Pre-commit hook enforces `cargo fmt` + `cargo clippy` (activate with
@@ -241,8 +239,7 @@ highest tag, and retags it `:vX.Y.Z` + `:latest` (no rebuild, read back); `binar
 uploads `mcp-md-wiki-linux-amd64` copied out of the image plus `SHA256SUMS`; `notes`
 fills an empty body from `[Unreleased]` (GitHub's generated notes if that were empty);
 `deploy` (self-hosted, `WATCHTOWER_ATLAS_TOKEN`) pulls `:latest` and pokes Watchtower
-on atlas, failing on `updated=0` unless `:latest` did not move; `arm64` dispatches
-`arm64-image.yml` for the released commit as a separate run; `roll` (only when every
+on atlas, failing on `updated=0` unless `:latest` did not move; `roll` (only when every
 other job succeeded) opens `release: roll version to <next>` as the App (patch bump in
 `Cargo.toml`/`Cargo.lock`; `[Unreleased]` becomes `## [X.Y.Z] - <date>` under a fresh
 `[Unreleased]`, link references updated) and arms it; it lands through both checks
@@ -271,7 +268,6 @@ per tested tree). Consumers pick `:dev` (every merge) or `:latest` (releases onl
 | `:dev` | `master.yml` | Newest master commit that has an image (only master's tip moves it) |
 | `:latest` | `release.yml` | The current release; the only tag Watchtower deploys |
 | `:vX.Y.Z` | `release.yml` | Pins one release (same digest as its `:sha-`) |
-| `:sha-<commit>-arm64`, `:vX.Y.Z-arm64`, `:latest-arm64` | `arm64-image.yml` (dispatched by every release, or by hand) | Single-platform `linux/arm64` builds of a master commit (default: the latest release), smoke-tested but not otherwise tested; never added to the amd64 tags above, so Watchtower never sees them |
 
 `:build-tree-<tree>` (staging) and `:buildcache-<arch>` (cargo-chef layer cache) also
 exist but are not images to run.

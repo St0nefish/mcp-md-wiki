@@ -26,7 +26,6 @@ name: Release
 #             GitHub's generated notes, if that is empty)
 #   deploy    (environment `release`, holds WATCHTOWER_ATLAS_TOKEN) Watchtower on atlas
 #             pulls the new :latest
-#   arm64     dispatches arm64-image.yml for the released commit (a separate run)
 #   roll      as the App: open and arm the PR moving master's version to the next patch,
 #             unless master's version already moved
 #
@@ -397,23 +396,6 @@ jobs:
           echo "  com.centurylinklabs.watchtower.enable=true"
           echo "and that Watchtower can pull ${IMAGE}:latest."
           exit 1
-
-  # Starts arm64-image.yml for the released commit, so `:latest-arm64` / `:vX.Y.Z-arm64`
-  # follow every release. A separate run, not a job of this one: the release does not wait
-  # for the arm64 build, and an arm64 failure shows as its own red run rather than failing
-  # a release whose amd64 image already shipped. Dispatch is the one GITHUB_TOKEN event
-  # that does start a run.
-  arm64:
-    needs: [check, deploy]
-    runs-on: self-hosted
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - name: Dispatch the arm64 build of the released commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run arm64-image.yml --ref master -f sha="$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
 
   # Opens the PR that moves master's Cargo.toml to the next patch version, as the App —
   # so pr-gate passes it as automation, and its arming starts

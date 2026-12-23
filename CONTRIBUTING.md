@@ -17,7 +17,7 @@ is required before a PR can merge. Concretely:
    on every PR: workflow and shell lint always, and — when your diff touches a code
    path (`.github/scripts/code-paths.sh` has the list; a docs-only PR skips it) —
    `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
-   and `cargo audit`, on GitHub-hosted runners. It is one of the three required checks.
+   and `cargo audit`, on self-hosted runners. It is one of the three required checks.
 3. **Merge.** Once the maintainer has reviewed the PR, they arm GitHub's auto-merge
    (merge commit) on it. That starts `ci-slow` (`.github/workflows/slow.yml`): it
    merges the PR onto current `master`, runs the live-Qdrant suite and the image
