@@ -17,12 +17,13 @@ is required before a PR can merge. Concretely:
    on every PR: workflow and shell lint always, and — when your diff touches a code
    path (`.github/scripts/code-paths.sh` has the list; a docs-only PR skips it) —
    `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
-   and `cargo audit`, on GitHub-hosted runners. It is one of the two required checks.
+   and `cargo audit`, on GitHub-hosted runners. It is one of the three required checks.
 3. **Merge.** Once the maintainer has reviewed the PR, they arm GitHub's auto-merge
    (merge commit) on it. That starts `ci-slow` (`.github/workflows/slow.yml`): it
    merges the PR onto current `master`, runs the live-Qdrant suite and the image
    build and smoke test on exactly that tree, and posts the `ci-slow` status. With
-   `ci-fast` and `ci-slow` both green, GitHub merges it. If `ci-slow` reports a
+   `ci-fast`, `ci-slow` and `pr-gate/approval` (your arm from the maintainer, or the
+   maintainer's APPROVE review, after your last push) all green, GitHub merges it. If `ci-slow` reports a
    conflict or a failure on the PR, push a fix — the new head is re-tested
    automatically.
 4. **Closing issues.** Include `fix #N` (or `Fixes #N`, `Closes #N` — GitHub's usual
