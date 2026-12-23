@@ -305,17 +305,13 @@ impl<'a> SearchCtx<'a> {
             McpError::internal_error(format!("Document index unavailable: {}", e), None)
         })?;
         let matches = index
-            .paths_matching(
-                needle,
-                self.scope_dirs().as_deref(),
-                retrieval::PATH_FILTER_MAX_PATHS,
-            )
+            .paths_matching(needle, self.scope_dirs().as_deref())
             .await
             .map_err(|e| {
                 error!("search could not resolve path_prefix '{}': {:#}", needle, e);
                 McpError::internal_error(format!("path_prefix lookup failed: {}", e), None)
             })?;
-        Ok(Some(matches.into()))
+        Ok(Some(retrieval::PathFilter::resolve(needle, matches)))
     }
 
     /// query+chunk: the original `search` tool's behavior, unchanged output shape.

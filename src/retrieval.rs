@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use globset::GlobSet;
@@ -12,7 +12,7 @@ use crate::{
     rerank::Reranker,
     state::{
         DocumentIndex, DocumentQuery, DocumentQueryResult, DocumentSummary, InboundLink, LinkPage,
-        OutboundLink, PathMatches,
+        OutboundLink,
     },
     status::QUERY_METRICS,
     validate,
@@ -116,32 +116,70 @@ pub fn plain_search_filters(
 /// is the split issue #259 was filed for.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PathFilter {
-    /// The matching KB-relative paths, in the order the index returned them.
+    /// Every matching KB-relative path, in the order the index returned them.
     pub paths: Vec<String>,
-    /// True when the resolution cap hid matches that really exist, so a caller must
-    /// not read an under-full page as "there is nothing more".
+    /// The `path_ancestors` keywords that select exactly `paths` in Qdrant: the paths
+    /// themselves, or the shallowest ancestors that already contain the needle when
+    /// there are more than [`PATH_FILTER_MAX_KEYS`] paths.
+    keys: Vec<String>,
+    /// True when even the ancestors exceeded [`PATH_FILTER_MAX_KEYS`], so `keys` misses
+    /// matches that really exist and a caller must not read an under-full page as
+    /// "there is nothing more".
     pub truncated: bool,
 }
 
-impl From<PathMatches> for PathFilter {
-    fn from(m: PathMatches) -> Self {
-        let truncated = m.truncated();
+impl PathFilter {
+    /// The filter for `paths`, every document the index matched for `needle`.
+    pub fn resolve(needle: &str, paths: Vec<String>) -> Self {
+        Self::resolve_within(needle, paths, PATH_FILTER_MAX_KEYS)
+    }
+
+    /// [`Self::resolve`] with the key cap injected.
+    fn resolve_within(needle: &str, paths: Vec<String>, max_keys: usize) -> Self {
+        let mut keys = if paths.len() <= max_keys {
+            paths.clone()
+        } else {
+            // Everything below an ancestor that contains the needle contains it too, so
+            // these select the same documents as the full path list does.
+            let needle = needle.to_ascii_lowercase();
+            paths
+                .iter()
+                .map(|p| shallowest_match(p, &needle).to_string())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        let truncated = keys.len() > max_keys;
+        keys.truncate(max_keys);
         Self {
-            paths: m.paths,
+            paths,
+            keys,
             truncated,
         }
     }
 }
 
-/// Cap on how many resolved paths a `path_prefix` needle may push into one Qdrant
-/// filter (#182).
+/// The shortest leading run of whole segments of `path` that contains `needle` (already
+/// ASCII-lowercased, no trailing slash; ASCII folding is what SQLite's `LIKE` does):
+/// one of the entries `ingest::derive_path_ancestors` records for the document. `path`
+/// itself when the needle is not in it.
+fn shallowest_match<'a>(path: &'a str, needle: &str) -> &'a str {
+    let Some(start) = path.to_ascii_lowercase().find(needle) else {
+        return path;
+    };
+    let end = start + needle.len();
+    path[end..].find('/').map_or(path, |i| &path[..end + i])
+}
+
+/// Cap on how many keywords a `path_prefix` needle may push into one Qdrant filter
+/// (#182), since they are sent on every query.
 ///
-/// A very broad needle (`a`) matches most of the corpus, and the resolved list is
-/// sent to Qdrant on every query, so it has to be bounded somewhere. Hitting the cap
-/// is not silent: [`PathFilter::truncated`] rides through to
-/// `path_prefix_truncated` on the response. The value is a starting point chosen to
-/// sit comfortably above any realistic *deliberate* filter, not a measured optimum.
-pub const PATH_FILTER_MAX_PATHS: u64 = 2000;
+/// A needle matching more documents than this is filtered on the ancestors it matched
+/// ([`PathFilter::resolve`]): one keyword for a whole folder, however many documents it
+/// holds. Only a needle that matches this many separate *filenames* can still hit the
+/// cap, and that is not silent: it rides through to `path_prefix_truncated` on the
+/// response.
+pub const PATH_FILTER_MAX_KEYS: usize = 2000;
 
 /// Options controlling search behaviour.
 pub struct SearchOptions {
@@ -458,10 +496,10 @@ fn path_filter_condition(path_filter: Option<&PathFilter>) -> Option<Condition> 
     }
     Some(Condition::from(Filter::should([
         // `derive_path_ancestors` puts each document's own full relative path in
-        // `path_ancestors` alongside its ancestor directories, so a resolved path
-        // list matches exactly through the keyword index that already exists — no
-        // new payload index and no reindex.
-        Condition::matches(PATH_ANCESTORS_KEY, filter.paths.clone()),
+        // `path_ancestors` alongside its ancestor directories, so the resolved paths,
+        // or the ancestors standing in for them, match exactly through the keyword
+        // index that already exists — no new payload index and no reindex.
+        Condition::matches(PATH_ANCESTORS_KEY, filter.keys.clone()),
         Condition::is_empty(PATH_ANCESTORS_KEY),
     ])))
 }
@@ -473,8 +511,8 @@ fn path_filter_condition(path_filter: Option<&PathFilter>) -> Option<Condition> 
 /// It is what enforces the filter for a legacy (not-yet-reindexed) document, which
 /// carries no `path_ancestors` and therefore passes [`path_filter_condition`]'s
 /// `IS EMPTY` escape unconditionally — see that function's doc comment. For a
-/// reindexed document the retain is provably redundant (Qdrant already matched it
-/// against the same path list), so it costs nothing and needs no per-document
+/// reindexed document the retain is provably redundant (Qdrant already
+/// selected the same documents), so it costs nothing and needs no per-document
 /// branch to skip.
 ///
 /// Because the membership test is exact rather than approximate, the legacy slice
@@ -501,8 +539,8 @@ fn apply_path_filter(
 /// #182: there are now two independent ways that can happen, and either one alone
 /// is enough to warn the caller:
 ///
-///   1. **Resolution was capped** ([`PathFilter::truncated`]) — the needle matched
-///      more documents than `PATH_FILTER_MAX_PATHS`, so the filter handed to Qdrant
+///   1. **The filter was capped** (`PathFilter::truncated`) — the needle matched more
+///      than `PATH_FILTER_MAX_KEYS` separate filenames, so the filter handed to Qdrant
 ///      is itself an incomplete picture of what matches. This is the new one, and it
 ///      is knowable up front, independent of what any single page returned.
 ///   2. **The over-fetched page could not be filled** — the historical signal. Only
@@ -2617,7 +2655,7 @@ pub struct SearchOutcome {
     pub results: Vec<SearchResult>,
     /// True when the path filter may have hidden matches that really exist. Two
     /// independent causes, either sufficient — see [`path_prefix_truncated`]:
-    /// the needle resolved to more documents than [`PATH_FILTER_MAX_PATHS`]
+    /// the needle matched more than [`PATH_FILTER_MAX_KEYS`] separate filenames
     /// (#182), or the *legacy* (not-yet-reindexed) slice of the corpus crowded out
     /// genuine matches within the over-fetch window (#130, and that cause settles
     /// to always-`false` on its own once every document has been reindexed at
@@ -4583,25 +4621,19 @@ mod tests {
             &self,
             needle: &str,
             _scope: Option<&[String]>,
-            cap: u64,
-        ) -> anyhow::Result<PathMatches> {
+        ) -> anyhow::Result<Vec<String>> {
             if let Some(ref msg) = self.err {
                 anyhow::bail!("{}", msg);
             }
             // Case-insensitive substring, mirroring what SQLite's `LIKE` gives the
             // real implementation.
             let needle = needle.to_lowercase();
-            let all: Vec<String> = self
+            Ok(self
                 .paths
                 .iter()
                 .filter(|p| p.to_lowercase().contains(&needle))
                 .cloned()
-                .collect();
-            let total = all.len() as u64;
-            Ok(PathMatches {
-                paths: all.into_iter().take(cap as usize).collect(),
-                total,
-            })
+                .collect())
         }
 
         async fn get_summaries_by_paths(
@@ -4695,10 +4727,85 @@ mod tests {
 
     /// A resolved filter over `paths`, nothing hidden by the cap.
     fn pf(paths: &[&str]) -> PathFilter {
+        let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
         PathFilter {
-            paths: paths.iter().map(|p| p.to_string()).collect(),
+            keys: paths.clone(),
+            paths,
             truncated: false,
         }
+    }
+
+    fn owned(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|p| p.to_string()).collect()
+    }
+
+    #[test]
+    fn resolve_sends_the_paths_themselves_up_to_the_cap() {
+        let paths = owned(&["changes/a.md", "changes/b.md"]);
+        let filter = PathFilter::resolve_within("changes", paths.clone(), 2);
+        assert_eq!(filter.keys, paths);
+        assert!(!filter.truncated);
+    }
+
+    #[test]
+    fn resolve_filters_a_large_folder_by_the_folder_and_hides_nothing() {
+        let paths: Vec<String> = (0..PATH_FILTER_MAX_KEYS + 500)
+            .map(|i| format!("changes/{i:05}.md"))
+            .collect();
+        let filter = PathFilter::resolve("changes", paths.clone());
+        assert_eq!(filter.keys, ["changes"]);
+        assert_eq!(filter.paths, paths, "the retain still sees every document");
+        assert!(!filter.truncated);
+    }
+
+    #[test]
+    fn resolve_keys_select_exactly_the_matching_documents() {
+        let corpus = [
+            "changes/a.md",
+            "changes/sub/b.md",
+            "old/Changes-2025/c.md",
+            "notes/my-changes.md",
+            "notes/other.md",
+            "nöte/changes/d.md",
+        ];
+        for needle in [
+            "changes",
+            "CHANGES",
+            "es/su",
+            "e",
+            "notes/my",
+            "changes/a.md",
+        ] {
+            let matching: Vec<String> = corpus
+                .iter()
+                .filter(|p| {
+                    p.to_ascii_lowercase()
+                        .contains(&needle.to_ascii_lowercase())
+                })
+                .map(|p| p.to_string())
+                .collect();
+            let keys: HashSet<String> = matching
+                .iter()
+                .map(|p| shallowest_match(p, &needle.to_ascii_lowercase()).to_string())
+                .collect();
+            let selected: Vec<String> = corpus
+                .iter()
+                .filter(|p| {
+                    crate::ingest::derive_path_ancestors(p)
+                        .iter()
+                        .any(|a| keys.contains(a))
+                })
+                .map(|p| p.to_string())
+                .collect();
+            assert_eq!(selected, matching, "needle '{needle}'");
+        }
+    }
+
+    #[test]
+    fn resolve_reports_truncation_when_the_ancestors_exceed_the_cap_too() {
+        let filter = PathFilter::resolve_within("x", owned(&["a/x1.md", "a/x2.md", "a/x3.md"]), 2);
+        assert_eq!(filter.keys, ["a/x1.md", "a/x2.md"]);
+        assert!(filter.truncated);
     }
 
     /// What resolving the needle `keep/` against the `keep/*` + `skip/*` corpus the
@@ -4753,13 +4860,14 @@ mod tests {
 
     #[test]
     fn path_prefix_truncated_true_when_resolution_hit_the_cap() {
-        // #182: the needle matched more documents than the resolution cap, so the
+        // #182: the needle matched more separate files than the key cap, so the
         // filter itself is an incomplete picture. That is knowable regardless of
         // how this particular page came back — here the page was *not* saturated
         // (3 of 10) and still filled the caller's limit, which under the old
         // page-shape-only signal alone would have reported `false`.
         let capped = PathFilter {
             paths: vec!["x/a.md".to_string()],
+            keys: vec!["x/a.md".to_string()],
             truncated: true,
         };
         assert!(path_prefix_truncated(Some(&capped), 1, 10, 3, 1));
@@ -4898,11 +5006,9 @@ mod tests {
             ]);
             let needle = normalize_path_needle(Some(prefix));
             let path_filter = match needle {
-                Some(n) => Some(PathFilter::from(
-                    index
-                        .paths_matching(n, None, PATH_FILTER_MAX_PATHS)
-                        .await
-                        .unwrap(),
+                Some(n) => Some(PathFilter::resolve(
+                    n,
+                    index.paths_matching(n, None).await.unwrap(),
                 )),
                 None => None,
             };

@@ -29,6 +29,14 @@ loads every tool up front), and a test now holds their total size to a budget.
 - Shorter parameter descriptions for `get_document` `heading_path` and `write_document`
   `archive`.
 
+### `path_prefix` finds every document in a large folder
+
+A search with a query and a `path_prefix` that matched more than 2,000 documents only
+searched the first 2,000 by path, so in a folder of dated files the newest could never be
+found (the response did carry `path_prefix_truncated`). Such a needle is now filtered on the
+folders it matches, with no limit on how many documents they hold. Only a needle that matches
+more than 2,000 separate file names is still cut, and still reported. No reindex.
+
 ### Qdrant writes are applied before they return
 
 Point upserts and deletes, and payload index creation and removal, now wait for Qdrant to
