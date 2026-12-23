@@ -126,8 +126,9 @@ release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, no
 
 - Work on a branch and open a PR against `master`. Whoever opens a PR arms native
   merge-commit auto-merge right away (`gh pr merge <n> --auto --merge`, no `--subject`
-  or `--body`); roll PRs arm themselves. A contributor's or Dependabot's PR is armed
-  only by the owner: arming it is the approval to run `ci-slow` on it. pr-gate posts a
+  or `--body`); roll PRs arm themselves. A contributor's PR is armed
+  only by the owner: arming it is the approval to run `ci-slow` on it. Dependabot's PRs
+  are armed on a schedule by the CI App (`dependabot-arm.yml`). pr-gate posts a
   `pr-gate/approval` check on each PR.
 - **Required checks: exactly `ci-fast` and `ci-slow`**, both pinned to GitHub Actions
   (integration 15368). `ci-fast` is the fan-in job of `ci-fast.yml` (`pull_request`,
