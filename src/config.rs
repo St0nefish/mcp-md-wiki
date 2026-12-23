@@ -306,7 +306,7 @@ pub struct ChunkingConfig {
     ///
     /// Defaults ON: per #166 this is a recall win argued from the retrieval
     /// mechanism (see above), not one this project has measured against a real
-    /// corpus — see `docs/eval/heading-context-166.yaml` for the case file that
+    /// corpus — see `docs/eval/example-queries.yaml` for the case file that
     /// would make it measurable.
     ///
     /// Like every `chunking.*` field, this changes what every chunk embeds and
@@ -2480,7 +2480,12 @@ impl Config {
             },
         );
 
-        let source_git_url = std::env::var("GIT_URL").ok();
+        // A blank GIT_URL reads as unset: the Compose files pass `GIT_URL=${GIT_URL:-}`
+        // through, so a deployment that never set it hands the container an empty
+        // string, and that must mean "no git integration", not a clone of "".
+        let source_git_url = std::env::var("GIT_URL")
+            .ok()
+            .filter(|url| !url.trim().is_empty());
         provenance.insert(
             "source.git_url",
             match &source_git_url {
@@ -3615,6 +3620,24 @@ mcp:
         assert_eq!(cfg.source.data_path.as_deref(), Some("/data"));
         assert_eq!(cfg.qdrant.collection, "knowledge-base");
 
+        clear_required_env();
+    }
+
+    #[test]
+    fn blank_git_url_env_is_treated_as_unset() {
+        let _lock = ENV_MUTEX.lock().unwrap();
+        set_required_env();
+        unsafe {
+            std::env::set_var("GIT_URL", "  ");
+        }
+
+        let cfg = Config::from_str(MINIMAL_CONFIG).unwrap();
+        assert_eq!(cfg.source.git_url, None);
+        assert!(cfg.source.git_integration_disabled());
+
+        unsafe {
+            std::env::remove_var("GIT_URL");
+        }
         clear_required_env();
     }
 

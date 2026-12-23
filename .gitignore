@@ -14,3 +14,6 @@ deploy/deploy.env
 .serena/
 __pycache__/
 *.pyc
+
+# Local Compose overrides (e.g. publishing the embeddings port for development)
+docker-compose.override.yml

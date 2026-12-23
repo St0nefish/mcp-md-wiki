@@ -568,7 +568,7 @@ mcp:
   # deprecated), but a server.md extension file, if present, wins.
   # Live-reloadable: picked up by the periodic metadata-refresh timer below,
   # so it takes effect within metadata_refresh_secs of a POST /admin/reload.
-  # instructions: "Homelab infrastructure wiki covering networking, Docker, storage, and monitoring. Read with search/get_document; write with write_document, delete_document."
+  # instructions: "Engineering wiki covering architecture, runbooks, and onboarding. Read with search/get_document; write with write_document, delete_document."
 
   # How often (in seconds) to recompose the server instructions (the
   # top-level areas) and the tool descriptions, including the extension files
@@ -585,7 +585,7 @@ mcp:
   # These files are indexed KB documents like any other — they carry
   # frontmatter to satisfy the KB's own schema, which is stripped before the
   # body reaches a tool description — and are editable through write_document
-  # since this default is relative to source.data_path.
+  # since this default is relative to DATA_PATH.
   # An absolute value is accepted but is NOT reachable through write_document
   # (logged once at startup). Empty ("") disables extension loading entirely.
   # Length: Claude Code truncates each tool description and the server
@@ -836,7 +836,7 @@ search:
   # Enable hybrid sparse+dense retrieval with Reciprocal Rank Fusion (RRF).
   # A pure-Rust BM25-style sparse arm (Qdrant applies IDF server-side) is fused
   # with the dense vector arm, which sharply improves recall for exact tokens —
-  # hostnames (ares, atlas), error codes, CLI flags, config keys (state.db).
+  # hostnames (db-primary, build-01), error codes, CLI flags, config keys (state.db).
   # Set to false for legacy dense-only search.
   #
   # No reindex is needed to toggle this: both named vectors are always stored.

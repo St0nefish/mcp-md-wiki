@@ -21,27 +21,33 @@ Built as a single Rust binary for type safety, small Docker images, and simple d
 git clone https://github.com/St0nefish/mcp-md-wiki.git
 cd mcp-md-wiki
 cp deploy/.env.example .env
-# Edit .env: set MODEL_PATH/MODEL_FILE, and MCP_BEARER_TOKEN unless you use
-# OAuth only (recommended: configure mcp.oauth — see docs/oauth.md)
-# (GIT_PULL_TOKEN is optional — only needed to clone/fetch a private knowledge-base repo)
+# Edit .env:
+#   - MODEL_PATH / MODEL_FILE: where the embedding model lives (next step)
+#   - GIT_URL (and GIT_BRANCH if it is not master): your knowledge-base repo, cloned
+#     into the container on first start. Private repo or write tools: also set
+#     GIT_PULL_TOKEN (the write tools push, so that token needs write access)
+#   - MCP_BEARER_TOKEN, unless you use OAuth only (recommended: configure
+#     mcp.oauth — see docs/oauth.md)
 
 # Download the embedding model (see "Embedding Models" below)
 
-# Set source.git_url in config.yaml to point at your knowledge base repo
-cp deploy/config.example.yaml config.yaml
-# Edit config.yaml — at minimum, set source.git_url and uncomment the mount:
+# Optional: tune runtime settings. Only .env is required; to override config
+# defaults, copy the example, edit it and uncomment the mount in docker-compose.yml:
 #   - ./config.yaml:/app/config.yaml:ro
+cp deploy/config.example.yaml config.yaml
 
-# Start the stack (CPU mode by default)
-# With git_url set, the server auto-clones the repo and runs a full index on first start
+# Start the stack (CPU mode by default; builds the image from source — to run the
+# published image instead, use a file from deploy/templates/, see "Deployment")
+# With GIT_URL set, the server auto-clones the repo and runs a full index on first start
 # Port 8001 is published on 127.0.0.1 only: set MCP_BIND=0.0.0.0 in .env for
 # clients on other hosts (the web UI's write API is unauthenticated by default —
 # see "Web UI" below)
 docker compose up -d
 
-# Add MCP to Claude Code
+# Add MCP to Claude Code (plain HTTP on the loopback interface by default; put a
+# TLS-terminating reverse proxy in front before using an https:// URL)
 claude mcp add --transport http kb-search \
-  https://your-host:8001/mcp \
+  http://localhost:8001/mcp \
   --header "Authorization: Bearer $TOKEN"
 ```
 
@@ -136,7 +142,7 @@ mcp-md-wiki index --full       # Full re-index (clear state, re-embed everything
 mcp-md-wiki validate           # Validate all markdown files without indexing
 mcp-md-wiki search "query"     # Search the knowledge base from the CLI (same pipeline as MCP search)
 mcp-md-wiki search "query" --limit 10 --explain      # Score-breakdown per result
-mcp-md-wiki search "query" --domain infra --type guide --tags docker,node:ares
+mcp-md-wiki search "query" --domain infra --type guide --tags docker,env:staging
 mcp-md-wiki search "query" --modified-after 2026-01-01 --json
 mcp-md-wiki get PATH           # Print one document (path resolves like the MCP tool)
 mcp-md-wiki get PATH --start-line 40 --end-line 60   # ...or just those lines, 1-based inclusive
@@ -545,8 +551,6 @@ When validation fails, write tools return a structured error whose `data.field_e
 
 Server and tool descriptions are assembled from three layers, in order: mechanics true of every deployment (compiled into the binary), short sentences that depend on this deployment's config or corpus (e.g. the quoted-phrase sentence on `search` when `search.phrase` is on, the enabled granularities, and — in the server instructions — the top-level areas plus one pointer to `get_schema` for field values and per-folder rules; no field vocabularies, scoped folders or authoring rules are enumerated up front), and this knowledge base's own policy — what belongs here, tagging conventions, writing style — loaded at runtime from `<mcp.extensions_path>/` in the served repo (default `meta/mcp`) and refreshed on `mcp.metadata_refresh_secs`. The per-KB layer is append-only: editing it is a normal `write_document` call, no restart required. `mcp.instructions` is a deprecated narrative override that still works but is superseded by `<extensions_path>/server.md` when both are set.
 
-**Description length budget.** Claude Code truncates each tool description and the server instructions at 2048 characters (its observed behavior, not an MCP spec limit); input-schema *parameter* descriptions are not truncated. So each rule has one home: tool descriptions carry what a tool does, when to use it, and the cross-parameter workflow a model would get wrong without being told; per-parameter rules live on the parameters; responses describe themselves; and the server instructions repeat nothing a tool description says. The compiled and config-derived text is held to 600 characters per description by tests (server instructions measured against a realistic corpus), which leaves roughly 1400 characters for each per-KB extension file — keep extensions under that, or Claude Code cuts the end off. Input schemas are compacted before they are served (no `$schema`, no `null` arm on optional properties, no `"default": null`, no non-standard `format`), and `operation`, `frontmatter_patch[].operation` and `order_by` advertise their values as an `enum` (the server still accepts the same strings and aliases as before). The server logs a warning when a fully composed description or the server instructions exceed 2048 characters, naming the surface and its length. See the [`mcp` section of the config reference](deploy/config.example.yaml) and [deploy/USAGE.md](deploy/USAGE.md#agent-write-tools) for details.
-
 ### Memory tools (optional)
 
 With `memory.enabled: true` the server adds six tools for agent memory: `memory_create`
@@ -572,7 +576,7 @@ The editor's writes are not a separate, lesser code path: `POST`/`DELETE /api/do
 
 Besides the shell and `/api/doc/{*path}`, the UI's JSON routes are `GET /api/graph`, `/api/search` (`query`, `granularity` = `chunk`/`section`/`document`, `filters`, `path_prefix`, `limit`, repeatable `heading_prefix`; chunk rows carry `text_truncated`, always `false` here), `/api/enumerate` (search without a query: `filters` as JSON, `path_prefix`, `limit` default 100 and clamped to 1–1000, `offset`; returns `{total, has_more, documents: [{file_path, title, description, frontmatter}]}`, 400 on a bad filter or vocabulary), `/api/schema/{*path}`, `/api/history` and `/api/changes` (the `changes_since` listing).
 
-**By default the web UI has no authentication of its own, on any of its routes, including the write and delete ones.** This is deliberate, not an oversight: `MCP_BEARER_TOKEN` (and `mcp.allow_unauthenticated`) gate `/mcp`, `/status`, `/metrics`, `POST /admin/reload` and `POST /admin/sync` — they do **not** gate `/`, `/api/graph`, `/api/search`, `/api/enumerate`, `/api/schema/{*path}`, `/api/changes` or `/api/doc/{*path}` (GET, POST, *or* DELETE). Setting a bearer token does not add a credential requirement to the web UI in any way; it remains exactly as open as `/health`. The opt-in exception is `ui.api_auth: true` (restart required), which puts the same authentication layer as `/mcp` (the static token and/or an OAuth access token) in front of every `/api/*` route; `/` and `/assets/*` stay open so the page can load, and a browser then has to present the credential itself, so it suits API clients and proxies that inject a header better than a plain browser session. The intended deployment shape puts an identity-aware reverse proxy — Authentik via Traefik, in the reference deployment this project targets — in front of the whole port, and relies on that proxy for the web UI's access control entirely.
+**By default the web UI has no authentication of its own, on any of its routes, including the write and delete ones.** This is deliberate, not an oversight: `MCP_BEARER_TOKEN` (and `mcp.allow_unauthenticated`) gate `/mcp`, `/status`, `/metrics`, `POST /admin/reload` and `POST /admin/sync` — they do **not** gate `/`, `/api/graph`, `/api/search`, `/api/enumerate`, `/api/schema/{*path}`, `/api/changes` or `/api/doc/{*path}` (GET, POST, *or* DELETE). Setting a bearer token does not add a credential requirement to the web UI in any way; it remains exactly as open as `/health`. The opt-in exception is `ui.api_auth: true` (restart required), which puts the same authentication layer as `/mcp` (the static token and/or an OAuth access token) in front of every `/api/*` route; `/` and `/assets/*` stay open so the page can load, and a browser then has to present the credential itself, so it suits API clients and proxies that inject a header better than a plain browser session. The intended deployment shape puts an identity-aware reverse proxy — for example Traefik with an Authentik or Authelia forward-auth middleware — in front of the whole port, and relies on that proxy for the web UI's access control entirely.
 
 **Practical consequence:** if you publish port 8001 directly (a bare `docker run -p 8001:8001`, a cloud load balancer with no auth in front, a home-lab port-forward) without a reverse-proxy auth layer ahead of it, anyone who can reach that port can read, create, edit, and delete every document in the knowledge base through the web UI — regardless of whether `MCP_BEARER_TOKEN` is set. Put an authenticating reverse proxy in front of port 8001 for any deployment reachable beyond a fully trusted network; the MCP bearer token alone does not cover this surface. The server logs a startup warning whenever `ui.api_auth` is off. The shipped compose files bind the published port to `127.0.0.1` by default (`MCP_BIND`); a Traefik on the same Docker network reaches the container port directly and is unaffected, while clients on other hosts connecting straight to `:8001` need `MCP_BIND=0.0.0.0`. `deploy/templates/traefik-labels.yml` carries a commented-out forward-auth (Authentik outpost) example that protects the UI while leaving `/mcp` and the other self-authenticating routes on their own router.
 
@@ -717,7 +721,7 @@ These HTTP endpoints have different audiences and different auth:
 | `/status/lint` | bearer / OAuth | The corpus health report (`GET /status/lint?check=orphans,stale&limit=N`): `mcp-md-wiki lint --json`'s output. `check` is repeatable or comma-separated (`dead-links`, `orphans`, `stale`, `oversize`, `tags`; default: the checks `lint:` enables, 400 on an unknown name); `limit` caps findings per check (default 200, max 5000). 503 `{"error": "no index yet"}` before the first index. Meant for an external scheduler (cron, n8n, CI) to poll. |
 | `/status/contradictions` | bearer / OAuth | The pairs the contradiction job has stored (`GET /status/contradictions?limit=N`, default 200, max 5000): `mcp-md-wiki contradictions --list --json`'s output, `{count, pairs: [{path_a, path_b, similarity, verdict, confidence?, statements?, judged_at, judge_model?, error?}], truncated?}`, conflicts first then candidates then pairs judged compatible. `verdict` is `conflict`, `no_conflict` or `candidate` (close, but no verdict: no judge, or the judge call failed — then `error` says why). Read-only: it reports what the last run recorded and never starts one. 503 `{"error": "no index yet"}` before the first index. |
 | `POST /admin/reload` | bearer / OAuth | Re-read and re-validate `config.yaml` and swap it in, without a restart. See [Config reload](#config-reload). |
-| `POST /admin/sync` | bearer / OAuth | Fetch the configured branch, fast-forward the clone and queue what changed — the webhook's sequence, on demand. Returns `{status, changed, old_head, new_head, paths_queued, paths_filtered_out, full_reconcile_queued}`; 400 without `source.git_url` or when the data path is not a checkout, 502 when git fails. |
+| `POST /admin/sync` | bearer / OAuth | Fetch the configured branch, fast-forward the clone and queue what changed — the webhook's sequence, on demand. Returns `{status, changed, old_head, new_head, paths_queued, paths_filtered_out, full_reconcile_queued}`; 400 without `GIT_URL` or when the data path is not a checkout, 502 when git fails. |
 
 `/status`, `/status/links`, `/status/lint`, `/status/contradictions`, `/metrics`, `/admin/reload` and `/admin/sync` require the same credential as `/mcp` — the static bearer token (`MCP_BEARER_TOKEN`) or, with `mcp.oauth` enabled, a valid OAuth access token — because unlike `/health` they enumerate tag vocabularies, area names and document counts (`/status`/`/metrics`), list document paths and what is wrong with them (`/status/links`, `/status/lint`, `/status/contradictions`), or can change how the write tools authenticate content and which webhook provider is trusted (`/admin/reload`) — none of that gets a weaker gate than `/mcp` itself. Scrape `/status`/`/metrics` with an `authorization` stanza:
 
@@ -776,9 +780,9 @@ Long phases report progress on a 10-second cadence rather than staying silent �
 POST to `/hooks/reindex` triggers:
 
 1. HMAC signature verification (Gitea/GitHub/GitLab)
-2. Branch matching against `source.branch`
-3. `git fetch` + `git merge --ff-only` (if `source.git_url` is configured). When the clone cannot fast-forward because it holds a commit a failed push left unpushed, the pull rebases that commit onto the remote instead (the next write pushes it); one that conflicts with the remote is saved under `refs/mcp-md-wiki/unsynced/<sha>` and the clone reset to the remote tip, as a write's own pre-write sync does
-4. The changed paths from that pull are filtered through `indexing.include`/`exclude`/`exclude_files` — the same predicate a full reconcile applies, so a push touching a non-indexable path (e.g. the default-excluded `README.md`) is never marked dirty — and the survivors are marked dirty as the handler returns immediately; it does not reindex inline. A single background worker drains that queue and does the actual indexing asynchronously, off the request path (see [Architecture](docs/ARCHITECTURE.md#webhook-flow) for the full design). If `source.git_url` isn't configured, there's nothing to fetch or diff, so the webhook instead marks the whole corpus for a full reconcile.
+2. Branch matching against the tracked branch (`GIT_BRANCH`, default `master`)
+3. `git fetch` + `git merge --ff-only` (if `GIT_URL` is set). When the clone cannot fast-forward because it holds a commit a failed push left unpushed, the pull rebases that commit onto the remote instead (the next write pushes it); one that conflicts with the remote is saved under `refs/mcp-md-wiki/unsynced/<sha>` and the clone reset to the remote tip, as a write's own pre-write sync does
+4. The changed paths from that pull are filtered through `indexing.include`/`exclude`/`exclude_files` — the same predicate a full reconcile applies, so a push touching a non-indexable path (e.g. the default-excluded `README.md`) is never marked dirty — and the survivors are marked dirty as the handler returns immediately; it does not reindex inline. A single background worker drains that queue and does the actual indexing asynchronously, off the request path (see [Architecture](docs/ARCHITECTURE.md#webhook-flow) for the full design). If `GIT_URL` isn't configured, there's nothing to fetch or diff, so the webhook instead marks the whole corpus for a full reconcile.
 
 The webhook endpoint is only available if `WEBHOOK_SECRET` is set to a non-empty value. Without a webhook, `POST /admin/sync` (running server) or `mcp-md-wiki git-pull` (CLI, indexes in-process) run steps 3 and 4 on demand — see [CLI Commands](#cli-commands) and [Observability](#observability).
 
@@ -787,7 +791,7 @@ The webhook endpoint is only available if `WEBHOOK_SECRET` is set to a non-empty
 - **Native forge webhook** (recommended) — configure directly in your Git forge's webhook settings (or via `tea`/`gh` CLI). No CI runner needed.
 - **CI workflow** — trigger from a pipeline step. See [`deploy/ci-examples/`](deploy/ci-examples/) for sample Gitea and GitHub workflows.
 
-**Git pull on webhook:** Set `source.git_url` in your config and `GIT_PULL_TOKEN` in `.env` (for private HTTPS repos) to have the container pull changes automatically when the webhook fires. See [`deploy/USAGE.md`](deploy/USAGE.md#7-set-up-incremental-reindexing-optional) for detailed setup instructions.
+**Git pull on webhook:** Set `GIT_URL` in `.env` and `GIT_PULL_TOKEN` in `.env` (for private HTTPS repos) to have the container pull changes automatically when the webhook fires. See [`deploy/USAGE.md`](deploy/USAGE.md#7-set-up-incremental-reindexing-optional) for detailed setup instructions.
 
 ## Incremental Indexing
 
@@ -813,24 +817,9 @@ All deployment artifacts live in [`deploy/`](deploy/):
 
 **Manual setup:** Copy the matching template from `deploy/templates/` to your target as `docker-compose.yml`, configure `.env` from the example, and follow [`deploy/USAGE.md`](deploy/USAGE.md).
 
-## Development
+## Contributing and security
 
-```bash
-# Set up git hooks (fmt + clippy on commit)
-./scripts/setup-dev.sh
-
-# Start only the dependencies
-docker compose up qdrant embeddings -d
-
-# Run the server locally (requires env vars for connection settings)
-export EMBEDDING_BASE_URL=http://localhost:8080/v1
-export EMBEDDING_MODEL=nomic-embed-text-v2-moe
-export QDRANT_URL=http://localhost:6334
-export MCP_BEARER_TOKEN=dev-token
-cargo run -- serve
-```
-
-Typical workflow: develop locally, push to a feature branch, CI builds and tests, merge via PR. See [deploy/USAGE.md](deploy/USAGE.md) for full setup walkthrough.
+Build instructions, tests and the pull-request workflow are in [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md). Third-party components in the web UI are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

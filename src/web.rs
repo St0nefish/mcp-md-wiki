@@ -4,7 +4,7 @@
 //!
 //! Unauthenticated by default (see the feature plan): every route in
 //! [`ui_router_with_api_auth`] is mounted with no bearer-auth layer, the same posture
-//! `/health` already has. The deployment sits behind Authentik via Traefik; this
+//! `/health` already has. The intended deployment sits behind an identity-aware reverse proxy; this
 //! binary does not gate these routes itself. `ui.api_auth: true` (#297) opts the
 //! `/api/*` routes — never the static shell or assets — into the same bearer-auth
 //! layer as `/mcp`, for deployments whose API consumer is a backend service.

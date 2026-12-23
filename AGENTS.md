@@ -26,7 +26,7 @@ Authentication on the protected routes (`/mcp`, `/status`, `/status/links`, `/st
 
 - All async code uses tokio
 - Config loaded from `config.yaml` (deserialized in `src/config.rs`)
-- State tracked in SQLite via sqlx (default `/data/state.db`, i.e. `<source.data_path>/state.db`)
+- State tracked in SQLite via sqlx (default `/data/state.db`, i.e. `<DATA_PATH>/state.db`)
 - Point IDs are UUID5 from `file_path::chunk_index`
 - Qdrant accessed via gRPC (port 6334)
 - Embeddings via OpenAI-compatible API (async-openai)
@@ -90,21 +90,18 @@ Check each claim against the code rather than the plan that preceded it. Code co
 
 ## Workflow
 
-**At a glance (`pr-manual-release`; KB `dev/tools/repo-workflow-patterns.md`, detailed
-spec `dev/tools/merge-train-pattern.md`):**
+**At a glance (`pr-manual-release`):**
 
 - PR open -> `ci-fast`; armed (auto-merge enabled) -> `ci-slow` after `ci-fast` passes -> merge commit. Never push to `master`; no squash/rebase.
 - A master merge produces `:dev`, `:sha-<commit>`, `:x.y.z-dev.N` and a `verified` status. It ships nothing durable.
 - Release is MANUAL and owner-only: `gh release create vX.Y.Z --target <verified master sha> --title vX.Y.Z --notes ""`.
 - The tag must equal `Cargo.toml`'s version, and `CHANGELOG.md` `[Unreleased]` must be non-empty (it becomes the notes).
 - Only a commit with a `verified` success status can be released.
-- The release workflow never builds: it promotes the tested `:sha-` image (amd64 + arm64) to `:vX.Y.Z` + `:latest`, publishes the binary, deploys via Watchtower to atlas, then opens and arms a roll PR bumping to the next patch.
+- The release workflow never builds: it promotes the tested `:sha-` image (amd64 + arm64) to `:vX.Y.Z` + `:latest`, publishes the binary, deploys via Watchtower, then opens and arms a roll PR bumping to the next patch.
 - Master's `Cargo.toml` always holds the NEXT version; a minor/major bump is made by hand in the PR that warrants it.
 - `:latest` = last release; `:dev` = every master merge.
 
-**`pr-manual-release`**, per the knowledge base: `dev/tools/repo-workflow-patterns.md`
-(policy) and `dev/tools/merge-train-pattern.md` (mechanics; the copy-from reference is
-`St0nefish/template-pr-manual-release`). `master` takes no direct pushes and is
+**`pr-manual-release`** workflow. `master` takes no direct pushes and is
 protected by a repo **ruleset** (not classic branch protection). **A merge ships
 nothing durable** (`:dev` and immutable dev tags move); **a release is a manual act by
 the owner**, and no version change ever creates one.
@@ -121,7 +118,7 @@ push to master ──────► master.yml: tree tested -> :sha-<commit>, :
                                   docs-only -> inherits the parent's :sha- and `verified`
 owner: gh release create vX.Y.Z --target <full sha> --title vX.Y.Z --notes ""
 release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, notes -> Watchtower
-                                  on atlas -> arm64 build + roll PR (next patch), as the App
+                                  -> arm64 build + roll PR (next patch), as the App
 ```
 
 - Work on a branch and open a PR against `master`. Whoever opens a PR arms native
@@ -241,7 +238,7 @@ highest tag, and retags it `:vX.Y.Z` + `:latest` (no rebuild, read back); `binar
 uploads `mcp-md-wiki-linux-amd64` copied out of the image plus `SHA256SUMS`; `notes`
 fills an empty body from `[Unreleased]` (GitHub's generated notes if that were empty);
 `deploy` (self-hosted, `WATCHTOWER_ATLAS_TOKEN`) pulls `:latest` and pokes Watchtower
-on atlas, failing on `updated=0` unless `:latest` did not move; `arm64` dispatches
+and fails on `updated=0` unless `:latest` did not move; `arm64` dispatches
 `arm64-image.yml` for the released commit as a separate run; `roll` (only when every
 other job succeeded) opens `release: roll version to <next>` as the App (patch bump in
 `Cargo.toml`/`Cargo.lock`; `[Unreleased]` becomes `## [X.Y.Z] - <date>` under a fresh

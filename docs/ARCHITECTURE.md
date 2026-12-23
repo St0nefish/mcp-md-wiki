@@ -1,7 +1,5 @@
 # Architecture
 
-<!-- verify-merge-b: inert marker for concurrent-PR auto-merge test, safe to delete -->
-
 Current-state reference for mcp-md-wiki. For setup instructions see [`deploy/USAGE.md`](../deploy/USAGE.md); for config options see [`deploy/config.example.yaml`](../deploy/config.example.yaml).
 
 ## Overview
@@ -9,11 +7,11 @@ Current-state reference for mcp-md-wiki. For setup instructions see [`deploy/USA
 `mcp-md-wiki` is a single Rust binary that combines four concerns:
 
 - **Indexing pipeline** — walks a markdown knowledge base, chunks and embeds files, and stores vectors + state
-- **MCP server** — exposes exactly seven tools over Streamable HTTP (port 8001): `search`, `get_document`, `write_document`, `delete_document`, `get_schema`, `update_schema`, and `changes_since`
+- **MCP server** — exposes seven core tools over Streamable HTTP (port 8001): `search`, `get_document`, `write_document`, `delete_document`, `get_schema`, `update_schema`, and `changes_since`, plus six optional memory tools when `memory.enabled` is set
 - **Webhook handler** — receives push events from a Git forge, pulls changes, and marks the changed paths dirty for the reindex worker (see [Webhook Flow](#webhook-flow)); the same sequence is available on demand as `POST /admin/sync` and `git-pull` (`sync.rs`)
 - **Web UI** — a docs-first browser and semantic-search UI, served at `/` on the same port, with a Cytoscape graph view and a full create/edit/move/delete document editor; unauthenticated by default, with an opt-in `ui.api_auth` for its `/api/*` routes (see [Web UI](#web-ui))
 
-All four share the same binary and config. The `serve` subcommand runs the server (MCP + webhook + web UI); the remaining subcommands are standalone CLI operations.
+All subcommands share the same binary and config. The `serve` subcommand runs the server (MCP + webhook + web UI); the remaining subcommands are standalone CLI operations.
 
 ### Subcommands
 
@@ -28,6 +26,8 @@ All four share the same binary and config. The `serve` subcommand runs the serve
 | `search` | Search the knowledge base from the CLI, through the same `retrieval::search` core the MCP `search` tool (query mode) uses — ranked results only, no enumeration mode |
 | `get` | Retrieve one document (or a line range of it) by path from the CLI, resolved the same way as the MCP `get_document` tool |
 | `reproject-fields` | Rebuild `document_fields` from stored frontmatter JSON under each document's schema and record the projection version (state DB only, no re-embed; also automatic when `PROJECTION_VERSION` moves) |
+| `eval` | Score retrieval quality (recall@k, MRR) against a YAML file of queries (`--queries`, `-k`, `--json`, `--threshold`), through the same `retrieval::search` core and the deployed search/reranking config (`eval.rs`) |
+| `token mint` | Generate a secret for an `mcp.tokens` entry (`--name`, `--policy`, `--out`): the secret goes only to a new 0600 file, the command prints the config entry and never the secret (`token.rs`) |
 | `git-pull` | Fetch and fast-forward the clone from its remote, then run `ingest::scan_and_index` in-process (#300); the webhook's pull sequence (`sync::pull_clone`) without a webhook |
 | `lint` | Corpus health checks against the last indexed state (#354): `--check` (repeatable: `dead-links`, `orphans`, `stale`, `oversize`, `tags`; default: the checks the `lint:` config enables), `--json`, `--limit` (per check; default 200, max 5000). Read-only; exits non-zero only when the state DB does not exist |
 | `contradictions` | Report-only contradiction detection (#355): finds close pairs among documents changed since the last run and, with a judge configured, has an LLM decide whether each conflicts. `--json`, `--no-judge` (record candidates only), `--list` (print stored pairs; runs nothing, needs no Qdrant). Needs Qdrant and an existing state DB; exits 0 whether or not conflicts are found |
@@ -170,7 +170,7 @@ discover files (relative paths)
 
 ### Key design decisions
 
-**Relative paths as canonical keys.** File paths are stored relative to `source.data_path` everywhere: as the Qdrant `file_path` payload field, as the SQLite state key, and as the UUID5 input for point IDs. This makes the index portable across mount points. Upgrading from an older version that stored absolute paths requires a `--full` reindex.
+**Relative paths as canonical keys.** File paths are stored relative to `DATA_PATH` everywhere: as the Qdrant `file_path` payload field, as the SQLite state key, and as the UUID5 input for point IDs. This makes the index portable across mount points. Upgrading from an older version that stored absolute paths requires a `--full` reindex.
 
 **Upsert-in-place, no pre-delete window.** Points are upserted by their deterministic ID. A file that grows adds new tail points; a file that shrinks has its tail trimmed after the upsert. There is no window where a file's points are absent from the index. Every Qdrant write waits for the server to apply it (`wait(true)`; the client's default returns at the WAL append), so the semantic-edge pass that follows a batch's upsert reads the vectors just written.
 
@@ -180,7 +180,7 @@ discover files (relative paths)
 
 ### SQLite (`state.db`)
 
-Written to `<source.data_path>/state.db` — by default `/data/state.db`, which is inside the knowledge-base volume. No separate mount is required.
+Written to `<DATA_PATH>/state.db` — by default `/data/state.db`, which is inside the knowledge-base volume. No separate mount is required.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -356,7 +356,7 @@ POST /hooks/reindex
   fail? ──► 401 + warn log
         │ ok
         ▼
- check branch filter (source.branch)
+ check branch filter (`GIT_BRANCH`)
         │
   mismatch? ──► 200 (ignored, no reindex)
         │ match
@@ -386,7 +386,7 @@ POST /hooks/reindex
                      and calls ingest::index_paths / scan_and_index
 ```
 
-There is no lock, no single-flight, and no coalesce-or-skip in the handler itself. `handle_webhook` (`src/webhook.rs`) never indexes anything — it fetches, merges, diffs the pulled range with `git::git_diff_name_status`, filters the diffed paths through `ingest::PathFilter` (the same `indexing.include`/`exclude`/`exclude_files` predicate a full reconcile applies via `discover_files`, so a push touching a non-indexable path like the default-excluded `README.md` is never marked dirty — #278; a glob-build error fails open, marking everything unfiltered rather than 500ing an otherwise-successful pull), and marks exactly the surviving paths dirty via `ReindexQueue::mark_paths`. A changed `.schema.yaml` is never indexable, so it is checked first, against the unfiltered diff: `ReindexQueue::mark_schema_changes` queues a full reconcile, before which the worker rebuilds the shared schema cache (refusing it, and keeping the previous one, if the pushed file is invalid — see [Schema Cascade](#schema-cascade)). When `source.git_url` is unset and there is nothing to fetch or diff, it falls back to `ReindexQueue::mark_full`. `mark_paths`/`mark_full` never block and never fail, so the handler returns `200 "Changes queued for indexing"` as soon as the git operations finish — it does not wait for the paths it just marked to actually be reindexed.
+There is no lock, no single-flight, and no coalesce-or-skip in the handler itself. `handle_webhook` (`src/webhook.rs`) never indexes anything — it fetches, merges, diffs the pulled range with `git::git_diff_name_status`, filters the diffed paths through `ingest::PathFilter` (the same `indexing.include`/`exclude`/`exclude_files` predicate a full reconcile applies via `discover_files`, so a push touching a non-indexable path like the default-excluded `README.md` is never marked dirty — #278; a glob-build error fails open, marking everything unfiltered rather than 500ing an otherwise-successful pull), and marks exactly the surviving paths dirty via `ReindexQueue::mark_paths`. A changed `.schema.yaml` is never indexable, so it is checked first, against the unfiltered diff: `ReindexQueue::mark_schema_changes` queues a full reconcile, before which the worker rebuilds the shared schema cache (refusing it, and keeping the previous one, if the pushed file is invalid — see [Schema Cascade](#schema-cascade)). When `GIT_URL` is unset and there is nothing to fetch or diff, it falls back to `ReindexQueue::mark_full`. `mark_paths`/`mark_full` never block and never fail, so the handler returns `200 "Changes queued for indexing"` as soon as the git operations finish — it does not wait for the paths it just marked to actually be reindexed.
 
 The queue itself is what used to be a single-flight `REINDEX_LOCK` (`Arc<tokio::Mutex<()>>`, `try_lock_owned()`), and that design had a real bug: a webhook arriving while a previous one's inline reindex was still running lost its race for the lock and was **dropped** — skipped, not queued or replayed. `reindex::ReindexQueue` replaces that with coalesce-don't-drop semantics instead: every delivery's `mark_paths` call lands in the same dirty-path set (a `HashSet`, so marking an already-pending path is a no-op, not data loss), and the single background worker (`reindex::run_worker`) drains that set, indexes it, and immediately drains again — if new work landed while it was running, it loops and runs again before going back to sleep, rather than a losing webhook being dropped outright. A path is lost only if it is never marked at all, never because of *when* it was marked. The worker retries a transient failure (embeddings/Qdrant unreachable, git I/O) with exponential backoff up to a bounded attempt count before deferring to the next periodic reconcile sweep, and drops a permanent one (an invalid `.schema.yaml`, which no retry can fix) immediately; the fix queues its own full reconcile. See `reindex.rs`'s module doc for the full design rationale, and [Webhook](../README.md#webhook) in the README for the operator-facing summary.
 
@@ -400,7 +400,7 @@ The UI itself is docs-first: a sidebar document tree and a semantic-search resul
 
 **`POST`/`DELETE /api/doc/{*path}` are thin adapters over the exact same `write::write_document`/`write::delete_document` pipeline the MCP `write_document`/`delete_document` tools use** — the same frontmatter validation, the same dedup gate on create, the same pre-commit rollback, the same `git::commit_and_sync` (commit and push to the knowledge base's real git remote), and the same marking of the written path dirty on the `ReindexQueue`. A web UI edit is indistinguishable, downstream, from an MCP write. Each call runs on its own task (`detached` in `web.rs`), so a client that disconnects mid-request cannot drop a write between its filesystem change and its commit. The editor sends the version it loaded as `expected_version` on save and move, and the document view the version it rendered on delete: a stale save is three-way merged when it cleanly can be (the editor says so), and a stale save that conflicts, a stale move and a stale delete are refused with a 409 whose body carries `edited_elsewhere: true`, so a document changed since it was opened is never overwritten or deleted unseen.
 
-**Unauthenticated by default, independent of `MCP_BEARER_TOKEN`.** Unlike `mcp_router`/`status_router`/`admin_router`, the web UI's router is merged into the app with no bearer-auth middleware layer by default (`server.rs`) — not "unauthenticated because `mcp.allow_unauthenticated` is set", but unauthenticated regardless of that setting. The opt-in exception is `ui.api_auth` (#297, restart required): `web::ui_router_with_api_auth` then wraps every `/api/*` route in the same `AuthLayer` that guards `/mcp`, while `/` and `/assets/*` stay open. This applies equally to the read routes and to `POST`/`DELETE /api/doc/{*path}`: there is no separate, stricter gate on the write/delete routes. `web.rs`'s own module doc states the reasoning directly: the deployment this was built for sits behind an identity-aware reverse proxy (Authentik via Traefik), and the binary does not gate these routes itself — the same open-route posture `/health` already has. With `ui.api_auth` off, `run_server` logs a startup warning that `POST`/`DELETE /api/doc` are unauthenticated. See [README.md's Web UI section](../README.md#web-ui) for the operator-facing statement of what exposing this port directly, with no reverse-proxy auth in front, actually grants.
+**Unauthenticated by default, independent of `MCP_BEARER_TOKEN`.** Unlike `mcp_router`/`status_router`/`admin_router`, the web UI's router is merged into the app with no bearer-auth middleware layer by default (`server.rs`) — not "unauthenticated because `mcp.allow_unauthenticated` is set", but unauthenticated regardless of that setting. The opt-in exception is `ui.api_auth` (#297, restart required): `web::ui_router_with_api_auth` then wraps every `/api/*` route in the same `AuthLayer` that guards `/mcp`, while `/` and `/assets/*` stay open. This applies equally to the read routes and to `POST`/`DELETE /api/doc/{*path}`: there is no separate, stricter gate on the write/delete routes. `web.rs`'s own module doc states the reasoning directly: the deployment this was built for sits behind an identity-aware reverse proxy (for example Traefik with a forward-auth provider), and the binary does not gate these routes itself — the same open-route posture `/health` already has. With `ui.api_auth` off, `run_server` logs a startup warning that `POST`/`DELETE /api/doc` are unauthenticated. See [README.md's Web UI section](../README.md#web-ui) for the operator-facing statement of what exposing this port directly, with no reverse-proxy auth in front, actually grants.
 
 **Host/Origin guard and response headers.** Independent of `ui.api_auth`, every `/api/*` route sits behind `web::api_request_guard` (outermost, so it runs before any auth layer). With `mcp.allowed_hosts` set it refuses (`403`) a `Host` not in the list, matched as rmcp matches it for `/mcp` (brackets trimmed, case-insensitive, an entry without a port matching any port); rmcp's helpers are private, so `web::HostPort` reimplements that rule. A state-changing request (`POST`/`PUT`/`PATCH`/`DELETE`) carrying an `Origin` must name the request's own host (host-only: behind a TLS-terminating proxy the scheme and port are not reliably comparable) or a listed host; `Origin: null` or an unparsable one is refused, a missing one passes. Plain cross-site form posts never reached the write routes anyway: both `POST` and `DELETE /api/doc` extract a `Json` body, so they need `Content-Type: application/json`, which forces a CORS preflight, and no CORS layer exists to answer it. Every UI response gets `web::ui_security_headers`: `web::UI_CONTENT_SECURITY_POLICY` (`script-src 'self'` — the shell has no inline script or handler attribute and no vendored library evaluates strings; inline styles and remote images allowed for cytoscape and rendered markdown; `frame-ancestors 'none'`), `nosniff`, `no-referrer` and `X-Frame-Options: DENY`. `/mcp`, `/health` and `/metrics` do not get these headers.
 

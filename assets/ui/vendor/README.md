@@ -11,9 +11,9 @@ carries none, it says "unknown" rather than a guess.
 | File | Library | Version | Upstream | License (as stated in the file, else upstream) |
 |---|---|---|---|---|
 | `cytoscape.min.js` | Cytoscape.js | 3.28.1 (the `version` constant in the bundle; banner is "Copyright (c) 2016-2023") | <https://github.com/cytoscape/cytoscape.js> | MIT (banner) |
-| `layout-base.js` | layout-base (Bilkent i-Vis) | unknown (webpack bundle, no banner) | <https://github.com/iVis-at-Bilkent/layout-base> | no license header at the top; the bundle embeds an Apache-2.0 text for the SVD/matrix code. Upstream declares MIT (not verified here) |
-| `cose-base.js` | cose-base (Bilkent i-Vis) | unknown (webpack bundle, no banner) | <https://github.com/iVis-at-Bilkent/cose-base> | no license header; upstream declares MIT (not verified here) |
-| `cytoscape-fcose.js` | cytoscape-fcose layout | unknown (webpack bundle, no banner) | <https://github.com/iVis-at-Bilkent/cytoscape.js-fcose> | no license header; upstream declares MIT (not verified here) |
+| `layout-base.js` | layout-base (Bilkent i-Vis) | unknown (webpack bundle, no banner) | <https://github.com/iVis-at-Bilkent/layout-base> | no license header at the top; the bundle embeds an Apache-2.0 text for the SVD/matrix code. The upstream repository is MIT (GitHub license API, checked 2026-12-19) |
+| `cose-base.js` | cose-base (Bilkent i-Vis) | unknown (webpack bundle, no banner) | <https://github.com/iVis-at-Bilkent/cose-base> | no license header; the upstream repository is MIT (GitHub license API, checked 2026-12-19) |
+| `cytoscape-fcose.js` | cytoscape-fcose layout | unknown (webpack bundle, no banner) | <https://github.com/iVis-at-Bilkent/cytoscape.js-fcose> | no license header; the upstream repository is MIT (GitHub license API, checked 2026-12-19) |
 | `marked.min.js` | marked | 12.0.0 (banner) | <https://github.com/markedjs/marked> | MIT (banner) |
 | `dompurify.min.js` | DOMPurify | 3.4.13 (banner and `version` constant) | <https://github.com/cure53/DOMPurify> | Apache-2.0 or MPL-2.0 (banner) |
 

@@ -71,6 +71,9 @@ services:
       - QDRANT_URL=http://qdrant:6334
       - EMBEDDING_API_KEY=${EMBEDDING_API_KEY:-}
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
+      # Knowledge-base repo to clone on first start (unset = no git integration)
+      - GIT_URL=${GIT_URL:-}
+      - GIT_BRANCH=${GIT_BRANCH:-master}
       - GIT_PULL_TOKEN=${GIT_PULL_TOKEN:-}
       - MCP_BEARER_TOKEN=${MCP_BEARER_TOKEN:-}
       - HOME=/tmp

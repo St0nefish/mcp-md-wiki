@@ -36,7 +36,7 @@ pub struct SyncError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncErrorKind {
-    /// `source.git_url` is not set, so there is no remote to pull from.
+    /// `GIT_URL` is not set, so there is no remote to pull from.
     NoRemote,
     /// The data path is not a git checkout.
     NotACheckout,
@@ -107,9 +107,7 @@ pub async fn pull_clone(
         return Err(SyncError {
             kind: SyncErrorKind::NoRemote,
             message: "No git remote configured",
-            detail: Some(
-                "source.git_url is not set, so there is no remote to pull from".to_string(),
-            ),
+            detail: Some("GIT_URL is not set, so there is no remote to pull from".to_string()),
         });
     };
     let data_path = config.data_path();
@@ -533,7 +531,7 @@ mod tests {
         config.source.git_url = None;
         let err = pull_clone(&config, None).await.unwrap_err();
         assert_eq!(err.kind, SyncErrorKind::NoRemote);
-        assert!(err.to_string().contains("source.git_url"));
+        assert!(err.to_string().contains("GIT_URL"));
     }
 
     #[tokio::test]
