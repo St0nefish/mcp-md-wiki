@@ -12,8 +12,7 @@ name: CI slow trigger
 #     A fork's `pull_request` token is read-only and cannot dispatch, so the job skips
 #     forks. Dependabot's PRs are NOT skipped: the read-only token applies to runs that
 #     Dependabot triggers, and these are armed by the CI App (dependabot-arm.yml) or the
-#     owner, often after ci-fast finished. A PR not authored by the owner dispatches from
-#     a GitHub-hosted runner.
+#     owner, often after ci-fast finished.
 #   - `workflow_run` ("CI fast" completed): runs MASTER's copy, for any PR, forks included.
 #     The armed PR is looked up by the run's head SHA.
 # So a fork's PR armed AFTER its ci-fast finished is not started
@@ -38,7 +37,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_run' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ (github.event_name == 'workflow_run' || github.event.pull_request.user.login == 'St0nefish') && 'self-hosted' || 'ubuntu-latest' }}
+    runs-on: self-hosted
     timeout-minutes: 5
     steps:
       - name: Dispatch slow.yml on master for this PR
