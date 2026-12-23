@@ -41,8 +41,13 @@ jobs:
           prs=$(gh pr list --state open --base master --author app/dependabot --limit 100 \
             --json number,isCrossRepository,autoMergeRequest \
             --jq '.[] | select((.isCrossRepository | not) and .autoMergeRequest == null) | .number')
-          failed=0
+          # A refusal (e.g. the App lacks `workflows` permission) is that PR's
+          # problem: warn, go on, and leave the run green.
           for pr in $prs; do
-            gh pr merge --auto --merge "$pr" || failed=1
+            if ! out=$(gh pr merge --auto --merge "$pr" 2>&1); then
+              out=${out//'%'/'%25'}
+              out=${out//$'\r'/'%0D'}
+              out=${out//$'\n'/'%0A'}
+              echo "::warning::could not arm PR #$pr: $out"
+            fi
           done
-          exit "$failed"
