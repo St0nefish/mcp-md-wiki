@@ -71,6 +71,60 @@ created once Qdrant queued it, so a build that failed later never showed. The Qd
 per-request timeout is now 30 seconds (it was the client library's 5-second default), because
 a write's latency now includes the server applying it. No configuration change and no reindex.
 
+## [0.3.1] - 2026-12-23
+
+### Docs ready for a public repository; a git clone that works from `.env`
+
+- **Fixed:** the Compose files (`docker-compose.yml` and every `deploy/templates/compose-*.yml`)
+  now pass `GIT_URL` and `GIT_BRANCH` through to the container, so the documented
+  "set `GIT_URL` in `.env`" flow actually clones the knowledge base. Before, those variables
+  never reached the server. A blank `GIT_URL` now reads as unset (no git integration), which is
+  what a Compose file passing `GIT_URL=${GIT_URL:-}` hands a deployment that never set it.
+  No config change or reindex is needed.
+- **Changed:** the error for a pull with no remote (`POST /admin/sync`, `git-pull`) now names
+  `GIT_URL`, the variable you actually set, instead of the retired `source.git_url` key.
+- **Docs:** the Quick Start no longer tells you to set `source.git_url` in `config.yaml`; the
+  README's development section moved into a rewritten `CONTRIBUTING.md` (prerequisites, running
+  locally, test layout, CI as a contributor sees it, docs-sync rules); added `SECURITY.md`,
+  `CODE_OF_CONDUCT.md` and `THIRD_PARTY_NOTICES.md`; corrected the deployment-posture notes
+  (`ui.api_auth`, the full list of gated routes); removed deployment-specific wording from
+  the examples; replaced the issue-specific `docs/eval/heading-context-166.yaml` with a generic
+  `docs/eval/example-queries.yaml`.
+
+### A smaller tool surface for every session
+
+The served tool input schemas are about 15% smaller (roughly 700 fewer tokens in a client that
+loads every tool up front), and a test now holds their total size to a budget.
+
+- **Removed:** `update_schema`'s deprecated flat `operation`/`field`/`values`/`definition`
+  parameters, which 0.3.0 announced for removal after one release. Send the changes as
+  `ops`; a call without `ops` is refused ("update_schema needs `ops`"), and an old flat key
+  sent alongside is ignored. This is the only behaviour change; no reindex is needed.
+- `search`'s `filters` schema no longer repeats the whole condition shape inside a correlated
+  list filter (a key ending in `[]`): it is advertised as a plain object. Validation, error
+  messages and results are unchanged.
+- Shorter parameter descriptions for `get_document` `heading_path` and `write_document`
+  `archive`.
+
+### `path_prefix` finds every document in a large folder
+
+A search with a query and a `path_prefix` that matched more than 2,000 documents only
+searched the first 2,000 by path, so in a folder of dated files the newest could never be
+found (the response did carry `path_prefix_truncated`). Such a needle is now filtered on the
+folders it matches, with no limit on how many documents they hold. Only a needle that matches
+more than 2,000 separate file names is still cut, and still reported. No reindex.
+
+### Qdrant writes are applied before they return
+
+Point upserts and deletes, and payload index creation and removal, now wait for Qdrant to
+apply them instead of returning at its acknowledgement. Before, the semantic-edge pass that
+runs right after an indexing batch could query a point Qdrant had not applied yet: it logged
+"Failed to compute semantic neighbors" or computed the edges from the document's old vector,
+and kept them until the document next changed. `/status` also reported a payload index as
+created once Qdrant queued it, so a build that failed later never showed. The Qdrant client's
+per-request timeout is now 30 seconds (it was the client library's 5-second default), because
+a write's latency now includes the server applying it. No configuration change and no reindex.
+
 ## [0.3.0] - 2026-11-22
 
 ### Per-caller access control and an agent-memory tool group (#381)
@@ -1836,7 +1890,8 @@ operator upgrading an old deployment needs to know happened at some point:
   upgrade note](deploy/USAGE.md#backward-compatibility-and-upgrade-note) in
   `deploy/USAGE.md` for the full detail.
 
-[Unreleased]: https://github.com/St0nefish/mcp-md-wiki/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/St0nefish/mcp-md-wiki/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/St0nefish/mcp-md-wiki/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/St0nefish/mcp-md-wiki/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/St0nefish/mcp-md-wiki/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/St0nefish/mcp-md-wiki/compare/v0.2.0...v0.2.1
