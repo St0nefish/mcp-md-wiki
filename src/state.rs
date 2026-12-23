@@ -200,45 +200,22 @@ impl DocumentQueryResult {
     }
 }
 
-/// The paths matching a `path_prefix` needle, plus how many matched in total.
-///
-/// #182: `paths` is capped by the caller so a very broad needle cannot build an
-/// unbounded Qdrant filter; `total` is the uncapped count, so a caller can always
-/// tell a complete answer from a truncated one — the same `total`-alongside-the-page
-/// convention as [`DocumentQueryResult`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct PathMatches {
-    pub paths: Vec<String>,
-    pub total: u64,
-}
-
-impl PathMatches {
-    /// True when the cap hid matches that really exist.
-    pub fn truncated(&self) -> bool {
-        (self.paths.len() as u64) < self.total
-    }
-}
-
 /// Read side of the document metadata index. Separate from [`StateDb`]'s inherent API
 /// so retrieval can be tested against a mock without SQLite.
 pub trait DocumentIndex: Send + Sync {
     async fn query_documents(&self, query: &DocumentQuery) -> Result<DocumentQueryResult>;
 
-    /// Every indexed path containing `needle`, capped at `cap`.
+    /// Every indexed path containing `needle`, ordered by path. Uncapped: the caller
+    /// (`retrieval::PathFilter::resolve`) decides how to bound what reaches Qdrant.
     ///
     /// #182: this is the single authority for what a `path_prefix` matches. Both
     /// search modes resolve through it — enumeration applies the same `LIKE` inline
-    /// via `push_where`, query mode pushes the paths this returns down to Qdrant —
+    /// via `push_where`, query mode filters Qdrant on what this returns —
     /// so one matcher decides, rather than SQL and the vector store's `path_ancestors`
     /// index each deciding differently for the same input (issue #259).
     ///
     /// Matching is case-insensitive for ASCII, inherited from SQLite's `LIKE`.
-    async fn paths_matching(
-        &self,
-        needle: &str,
-        scope: Option<&[String]>,
-        cap: u64,
-    ) -> Result<PathMatches>;
+    async fn paths_matching(&self, needle: &str, scope: Option<&[String]>) -> Result<Vec<String>>;
 
     /// Every indexed document's file path, unfiltered and unordered.
     ///
@@ -2546,40 +2523,15 @@ impl DocumentIndex for StateDb {
         Ok(rows.into_iter().map(|(file_path,)| file_path).collect())
     }
 
-    async fn paths_matching(
-        &self,
-        needle: &str,
-        scope: Option<&[String]>,
-        cap: u64,
-    ) -> Result<PathMatches> {
-        let pattern = escape_like_substring(needle);
-
-        // Count and page share one transaction so `total` and `paths` reflect the same
-        // committed snapshot — same reasoning as `query_documents`.
-        let mut tx = self.pool.begin().await?;
-
-        let mut count: QueryBuilder<Sqlite> =
-            QueryBuilder::new("SELECT COUNT(*) FROM documents WHERE file_path LIKE ");
-        count.push_bind(&pattern);
-        count.push(" ESCAPE '\\'");
-        push_scope(&mut count, "file_path", scope);
-        let total: i64 = count.build_query_scalar().fetch_one(&mut *tx).await?;
-
-        let mut page: QueryBuilder<Sqlite> =
+    async fn paths_matching(&self, needle: &str, scope: Option<&[String]>) -> Result<Vec<String>> {
+        let mut builder: QueryBuilder<Sqlite> =
             QueryBuilder::new("SELECT file_path FROM documents WHERE file_path LIKE ");
-        page.push_bind(&pattern);
-        page.push(" ESCAPE '\\'");
-        push_scope(&mut page, "file_path", scope);
-        page.push(" ORDER BY file_path ASC LIMIT ");
-        page.push_bind(cap as i64);
-        let rows: Vec<(String,)> = page.build_query_as().fetch_all(&mut *tx).await?;
-
-        tx.commit().await?;
-
-        Ok(PathMatches {
-            paths: rows.into_iter().map(|(file_path,)| file_path).collect(),
-            total: total.max(0) as u64,
-        })
+        builder.push_bind(escape_like_substring(needle));
+        builder.push(" ESCAPE '\\'");
+        push_scope(&mut builder, "file_path", scope);
+        builder.push(" ORDER BY file_path ASC");
+        let rows: Vec<(String,)> = builder.build_query_as().fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(|(file_path,)| file_path).collect())
     }
 
     async fn get_summaries_by_paths(
@@ -5112,41 +5064,22 @@ mod tests {
 
         // A path search never reaches outside the scope either.
         let scope = vec!["_archive".to_string()];
-        let matches = db.paths_matching("a.md", Some(&scope), 100).await.unwrap();
-        let mut got = matches.paths;
-        got.sort();
-        assert_eq!(got, ["_archive/a.md"]);
-        assert_eq!(matches.total, 1);
+        let matches = db.paths_matching("a.md", Some(&scope)).await.unwrap();
+        assert_eq!(matches, ["_archive/a.md"]);
     }
 
     #[tokio::test]
-    async fn paths_matching_returns_every_match_under_the_cap() {
+    async fn paths_matching_returns_every_match_in_path_order() {
         let (db, _dir) = seeded_db().await;
-        let matches = db.paths_matching("recipes", None, 100).await.unwrap();
-
-        assert_eq!(matches.total, 3);
+        let matches = db.paths_matching("recipes", None).await.unwrap();
         assert_eq!(
-            matches.paths,
+            matches,
             vec![
                 "kitchen/recipes/chili.md",
                 "kitchen/recipes/congee.md",
                 "kitchen/recipes/stir_fry.md",
-            ],
-            "ordered by path, so a capped resolution is at least deterministic"
+            ]
         );
-        assert!(!matches.truncated());
-    }
-
-    #[tokio::test]
-    async fn paths_matching_reports_a_total_beyond_the_cap() {
-        // The cap must never look like exhaustion — `total` is what tells a caller
-        // its filter is an incomplete picture of what matches.
-        let (db, _dir) = seeded_db().await;
-        let matches = db.paths_matching("recipes", None, 2).await.unwrap();
-
-        assert_eq!(matches.paths.len(), 2);
-        assert_eq!(matches.total, 3);
-        assert!(matches.truncated());
     }
 
     #[tokio::test]
@@ -5155,19 +5088,19 @@ mod tests {
         // resolution path this time: `_` must be a literal underscore.
         let (db, _dir) = seeded_db().await;
 
-        let hit = db.paths_matching("stir_fry", None, 100).await.unwrap();
-        assert_eq!(hit.paths, vec!["kitchen/recipes/stir_fry.md"]);
+        let hit = db.paths_matching("stir_fry", None).await.unwrap();
+        assert_eq!(hit, vec!["kitchen/recipes/stir_fry.md"]);
 
-        let miss = db.paths_matching("stirXfry", None, 100).await.unwrap();
-        assert_eq!(
-            miss.total, 0,
+        let miss = db.paths_matching("stirXfry", None).await.unwrap();
+        assert!(
+            miss.is_empty(),
             "underscore must not behave as a wildcard during resolution either"
         );
 
         // `%` likewise — a needle of pure wildcards must match nothing, not
         // everything.
-        let percent = db.paths_matching("%", None, 100).await.unwrap();
-        assert_eq!(percent.total, 0);
+        let percent = db.paths_matching("%", None).await.unwrap();
+        assert!(percent.is_empty());
     }
 
     #[tokio::test]
@@ -5176,7 +5109,7 @@ mod tests {
         // If they ever disagree, one needle means two things again.
         let (db, _dir) = seeded_db().await;
         for needle in ["recipes", "stir_fr", "STIR_FRY", "sysadmin", "zfs.md", "/"] {
-            let resolved = db.paths_matching(needle, None, 100).await.unwrap();
+            let resolved = db.paths_matching(needle, None).await.unwrap();
             let query = DocumentQuery {
                 path_prefix: Some(needle.into()),
                 ..Default::default()
@@ -5184,10 +5117,11 @@ mod tests {
             let enumerated = db.query_documents(&query).await.unwrap();
 
             assert_eq!(
-                resolved.total, enumerated.total,
+                resolved.len() as u64,
+                enumerated.total,
                 "needle '{needle}' matched differently in the two modes"
             );
-            let mut a = resolved.paths.clone();
+            let mut a = resolved;
             let mut b = paths(&enumerated);
             a.sort();
             b.sort();
