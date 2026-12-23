@@ -123,11 +123,10 @@ release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, no
 
 - Work on a branch and open a PR against `master`. Whoever opens a PR arms native
   merge-commit auto-merge right away (`gh pr merge <n> --auto --merge`, no `--subject`
-  or `--body`); roll PRs arm themselves. A contributor's or Dependabot's PR is armed
-  only by the owner: arming it is the approval to run `ci-slow` on it. pr-gate posts a
-  `pr-gate/approval` check on each PR.
-- **Required checks: exactly `ci-fast` and `ci-slow`**, both pinned to GitHub Actions
-  (integration 15368). `ci-fast` is the fan-in job of `ci-fast.yml` (`pull_request`,
+  or `--body`); nothing arms one on open, and roll PRs arm themselves. A contributor's PR
+  is armed only by the owner: arming it is the approval to run `ci-slow` on it.
+- **Required checks: exactly `ci-fast`, `ci-slow` and `pr-gate/approval`**, the first two
+  pinned to GitHub Actions (integration 15368). `ci-fast` is the fan-in job of `ci-fast.yml` (`pull_request`,
   the PR's own copy): lint always, the `checks.yml` fast tier when a code path
   changed — on the self-hosted runners for the owner's same-repo PRs, on
   GitHub-hosted ones for everyone else's, so an unreviewed PR's code never runs on the
@@ -146,6 +145,17 @@ release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, no
   `ci-fast` re-run green after `ci-slow` failed on it):
   `gh workflow run slow.yml --ref master -f pr=<n>`. Never list individual job names
   as required checks.
+- **Merge approval.** pr-gate (a service outside this repo, `St0nefish/pr-gate`) posts `pr-gate/approval`:
+
+  - **Owner PRs** pass at once. The owner (or the owner's agent) arms them with
+    `gh pr merge <n> --auto --merge`; nothing arms them on open.
+  - **Other PRs** need the owner's APPROVE review, or an arm by the owner after the last push.
+  - **Bot PRs** (`st0nefish-hermes[bot]`, `dependabot[bot]`) pass on the reviewer App's APPROVE of
+    the head, requested by the `agent-review` label.
+  - **Automation PRs** from the CI App (`release/roll-v*`) pass on their own and arm themselves.
+
+  Dependabot PRs carry `agent-review`; `.github/workflows/dependabot-arm.yml` arms them every 15
+  minutes as `st0nefish-ci`, so each merges once the reviewer approves and CI is green.
 - **Not serialized.** PRs land in parallel; `ci-slow` certifies the merge onto
   `master` *as of the test*. If another PR lands first, the merge commit's tree is one
   nobody tested and `master.yml` runs both tiers on it before attaching `:sha-` (the

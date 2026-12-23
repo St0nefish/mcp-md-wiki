@@ -137,8 +137,8 @@ Also run `cargo test` and, before opening a PR, `cargo audit` and
 
 ## Submitting a change
 
-`master` is protected: nobody pushes to it directly, and two status checks must pass
-before a PR merges.
+`master` is protected: nobody pushes to it directly, and three required checks
+(`ci-fast`, `ci-slow` and `pr-gate/approval`) must pass before a PR merges.
 
 1. **Branch** from `master` with a descriptive name (`fix/reranking-timeout`,
    `docs/backup-recovery`). Fork the repository if you do not have write access.
@@ -155,8 +155,9 @@ before a PR merges.
    `cargo deny check`.
 5. **Merge.** After review a maintainer arms GitHub auto-merge. That starts `ci-slow`,
    which merges your branch onto current `master` and runs the live-Qdrant suite plus
-   the image build and smoke test on exactly that tree. When `ci-fast` and `ci-slow` are
-   both green, GitHub merges the PR. If `ci-slow` reports a conflict or failure, push a
+   the image build and smoke test on exactly that tree. When `ci-fast`, `ci-slow` and
+   `pr-gate/approval` (the maintainer's arm or APPROVE review after your last push) are
+   all green, GitHub merges the PR. If `ci-slow` reports a conflict or failure, push a
    fix: the new head is re-tested automatically. You do not need to rebase just because
    `master` moved.
 6. Branches are deleted automatically after merge. Maintainers cut releases; a
