@@ -36,7 +36,7 @@ gray_matter = "0.3"
 # 1.98 (see rust-toolchain.toml). `default-features = false` drops the `parallel`
 # (rayon) and `native` (tower-lsp, tokio, notify, ...) feature sets, which belong to
 # rumdl's CLI and LSP server; the library API used here needs neither.
-rumdl = { version = "=0.3.5", default-features = false }
+rumdl = { version = "=0.3.11", default-features = false }
 
 # Markdown chunking. An upgrade that changes split points must bump
 # `ingest::CHUNKER_VERSION`, or the index silently mixes old and new chunks.
