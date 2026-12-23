@@ -121,19 +121,21 @@ release: published ──► release.yml: check -> :vX.Y.Z + :latest, binary, no
                                   -> arm64 build + roll PR (next patch), as the App
 ```
 
-- Work on a branch and open a PR against `master`. Opening an owner PR arms
-  merge-commit auto-merge (`auto-merge.yml`, as the repo's CI GitHub App,
-  owner-authored PRs only — never `GITHUB_TOKEN`, whose events start no workflow). A
-  contributor's PR is never armed automatically: the owner arming it is the approval
-  to run `ci-slow` on it.
+- Work on a branch and open a PR against `master`. Whoever opens a PR arms native
+  merge-commit auto-merge right away (`gh pr merge <n> --auto --merge`, no `--subject`
+  or `--body`); roll PRs arm themselves. A contributor's or Dependabot's PR is armed
+  only by the owner: arming it is the approval to run `ci-slow` on it. pr-gate posts a
+  `pr-gate/approval` check on each PR.
 - **Required checks: exactly `ci-fast` and `ci-slow`**, both pinned to GitHub Actions
   (integration 15368). `ci-fast` is the fan-in job of `ci-fast.yml` (`pull_request`,
   the PR's own copy): lint always, the `checks.yml` fast tier when a code path
   changed — on the self-hosted runners for the owner's same-repo PRs, on
   GitHub-hosted ones for everyone else's, so an unreviewed PR's code never runs on the
   self-hosted runners. `ci-slow` is a **commit status** posted only by `slow.yml`,
-  which `slow-trigger.yml` (`pull_request_target`, master's copy) dispatches with
-  `--ref master` when a PR is armed or an armed PR gets a new head: a PR cannot change
+  which `slow-trigger.yml` dispatches with `--ref master` when a PR is armed
+  (`pull_request` `auto_merge_enabled`, same-repo PRs) or `CI fast` finishes on an armed
+  PR's head (`workflow_run`, master's copy; GitHub blocks `pull_request_target` in
+  public repos since 2026-12-02): a PR cannot change
   how it is slow-tested, and a skipped job can never satisfy it. `slow.yml` waits for
   `ci-fast` on the same head (red `ci-fast` -> `ci-slow` failure, nothing built),
   merges the head onto current `master` (`.github/scripts/merge-tree.sh`, fixed

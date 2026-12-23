@@ -12,9 +12,14 @@ name: CI fast
 #            `ci-fast`
 #   ci-fast  the required check; never skipped, every needed job named explicitly
 #
-# Runs the PR's own copy of this file. The owner's same-repo PRs run the cargo checks on
-# the self-hosted runners; everyone else's (contributors, bots) on GitHub-hosted ones, so
-# an unreviewed PR's code never runs on the self-hosted runners.
+# Runs the PR's own copy of this file. The owner's same-repo PRs run every job on the
+# self-hosted runners; everyone else's (contributors, bots) on GitHub-hosted ones (free:
+# the repo is public), so an unreviewed PR's code never runs on the self-hosted runners.
+# GitHub's fork-PR approval (all_external_contributors) gates those runs as well.
+#
+# A fork's PR runs NO job here (every job is guarded to same-repo heads, so a fork's code
+# never reaches a self-hosted runner from a pull_request event). Once the owner arms a
+# fork PR for auto-merge, slow.yml runs the fast tier (checks.yml) and posts `ci-fast`.
 
 on:
   pull_request:
@@ -30,13 +35,14 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ (github.event.pull_request.user.login == 'St0nefish' && github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
       # GitHub's test merge of the PR: first parent is master, so HEAD^1..HEAD is the PR.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -51,12 +57,17 @@ jobs:
           echo "code=${code}" | tee -a "$GITHUB_OUTPUT"
 
   lint:
-    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ (github.event.pull_request.user.login == 'St0nefish' && github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # A no-op on GitHub-hosted runners, which ship these.
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh git curl shellcheck
 
       - name: shellcheck
         run: |
@@ -98,7 +109,7 @@ jobs:
 
   checks:
     needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event.pull_request.head.repo.full_name == github.repository
     uses: ./.github/workflows/checks.yml
     with:
       fast: true
@@ -107,8 +118,8 @@ jobs:
 
   ci-fast:
     needs: [changes, lint, checks]
-    if: always()
-    runs-on: ubuntu-latest
+    if: always() && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ (github.event.pull_request.user.login == 'St0nefish' && github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Require every job to have passed

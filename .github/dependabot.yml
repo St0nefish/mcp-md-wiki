@@ -1,7 +1,7 @@
 # Dependabot version updates: monthly, one grouped PR per ecosystem, no major bumps.
 #
-# Every Dependabot PR costs a manual arm (these PRs are not owner-authored, so
-# auto-merge.yml never arms them) and a ci-slow run, so the volume is kept to about
+# Every Dependabot PR costs a manual arm (Dependabot PRs are not armed
+# automatically) and a ci-slow run, so the volume is kept to about
 # three PRs a month. Arming one is also the approval for ci-slow to run on it.
 #
 # Cargo major bumps are not proposed at all (a 0.x minor such as tower-http 0.6 -> 0.7
@@ -28,6 +28,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    labels: ["dependencies", "rust", "agent-review"]
     open-pull-requests-limit: 1
     commit-message:
       prefix: "chore(deps)"
@@ -43,6 +44,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    labels: ["dependencies", "github_actions", "agent-review"]
     open-pull-requests-limit: 1
     commit-message:
       prefix: "chore(ci)"
@@ -54,6 +56,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    labels: ["dependencies", "docker", "agent-review"]
     open-pull-requests-limit: 1
     commit-message:
       prefix: "chore(docker)"

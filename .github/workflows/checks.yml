@@ -82,7 +82,7 @@ jobs:
     steps:
       # Merge mode checks out the pinned master commit, so the merge script that runs
       # next is master's copy, not one the PR could have edited.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.base-sha || inputs.ref }}
           fetch-depth: 0
@@ -107,7 +107,7 @@ jobs:
         run: .github/scripts/rust-version.sh
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ steps.rust_version.outputs.version }}
           components: clippy, rustfmt
@@ -121,7 +121,7 @@ jobs:
       # fallback; slow.yml, dispatched on master even though it checks a merge); ci-fast,
       # on the PR's ref, only restores.
       - name: Cargo cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: lint
           save-if: ${{ github.ref == 'refs/heads/master' }}
@@ -180,7 +180,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.base-sha || inputs.ref }}
           fetch-depth: 0
@@ -206,7 +206,7 @@ jobs:
         run: .github/scripts/rust-version.sh
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ steps.rust_version.outputs.version }}
 
@@ -215,7 +215,7 @@ jobs:
       # is the one that saves it (master only — see the lint job's cache step);
       # qdrant-integration only restores, so the two never race to save one key.
       - name: Cargo cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/master' }}
@@ -253,7 +253,7 @@ jobs:
     #     reporting "7 passed; 0 failed". It is required from that point on,
     #     not on the strength of local runs.
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.base-sha || inputs.ref }}
           fetch-depth: 0
@@ -282,13 +282,13 @@ jobs:
         run: .github/scripts/rust-version.sh
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ steps.rust_version.outputs.version }}
 
       # Restores the `test` job's cache (same artifacts); never saves — see there.
       - name: Cargo cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
           save-if: false

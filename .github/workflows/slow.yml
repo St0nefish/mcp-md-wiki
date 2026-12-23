@@ -8,14 +8,21 @@ run-name: CI slow (PR #${{ inputs.pr }})
 #   gh workflow run slow.yml --ref master -f pr=<n>
 #
 #   prepare      refuse any ref but master; the PR must be open, into master and armed;
-#                pin its head; skip a head that already has `ci-slow` success; WAIT for
-#                `ci-fast` on that head (red -> `ci-slow` failure, nothing built); pin
+#                pin its head; skip a head that already has `ci-slow` success; require
+#                `ci-fast` finished on that head (still running -> return, nothing posted:
+#                the end of the `CI fast` run dispatches this again, slow-trigger.yml;
+#                red -> `ci-slow` failure, nothing built); pin
 #                master and merge the head onto it (.github/scripts/merge-tree.sh — the
 #                tree GitHub's merge commit will have); post `ci-slow` pending
 #   integration  checks.yml `qdrant-integration` on that merge } only when a code path
 #   image        build-image.yml: build, smoke test, `:tree-<tree>` } changed
 #   report       the head did not move -> `ci-slow` success "... tree <tree>" (master.yml
 #                reads the tree from it) or failure plus a PR comment
+#
+# A fork's head is refused unless the owner (St0nefish) armed it, checked before any
+# checkout. For a fork head this run skips the ci-fast wait (ci-fast.yml runs nothing for
+# a fork), runs the fast tier (checks.yml: fmt, clippy, audit, deny, unit tests) beside the
+# slow one, and posts the `ci-fast` status next to `ci-slow`.
 #
 # A status, not a job check: a skipped required job counts as passing, and this way only
 # master's copy of this workflow can satisfy `ci-slow`. Not serialized: each PR is tested
@@ -38,12 +45,9 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  CI_FAST_TIMEOUT: "1800"
-
 jobs:
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 45
     permissions:
       contents: read
@@ -52,6 +56,7 @@ jobs:
       checks: read
     outputs:
       found: ${{ steps.pin.outputs.found }}
+      fork: ${{ steps.pin.outputs.fork }}
       head: ${{ steps.pin.outputs.head }}
       base: ${{ steps.pin.outputs.base }}
       tree: ${{ steps.pin.outputs.tree }}
@@ -63,11 +68,35 @@ jobs:
           echo "::error::slow.yml runs only from master (this run: ${GITHUB_REF})."
           exit 1
 
-      - uses: actions/checkout@v7 # zizmor: ignore[artipacked] read-only token; merge-tree.sh fetches, and nothing uploads the workspace
+      # Before any checkout: a fork's head runs here only when the OWNER armed it. A write
+      # collaborator arming a fork PR gets nothing (a null head repo counts as a fork).
+      # gh and jq are installed inline when the runner image lacks them (ensure-tools.sh
+      # is in the checkout this step must precede).
+      - name: Refuse a fork head not armed by the owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number, got '${PR}'"; exit 1; }
+          if ! command -v gh >/dev/null || ! command -v jq >/dev/null; then
+            sudo=(); [[ $EUID -eq 0 ]] || sudo=(sudo)
+            export DEBIAN_FRONTEND=noninteractive
+            "${sudo[@]}" apt-get update
+            "${sudo[@]}" apt-get install -y --no-install-recommends gh jq
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              (.head.repo.full_name // "") == $repo or .auto_merge.enabled_by.login == "St0nefish"' >/dev/null ||
+            { echo "::error::#${PR} is a fork's PR not armed by St0nefish; refusing to run it."; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked] read-only token; merge-tree.sh fetches, and nothing uploads the workspace
         with:
           fetch-depth: 0
 
-      - name: Pin the PR, wait for ci-fast, merge onto master
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh git jq gh
+
+      - name: Pin the PR, check ci-fast, merge onto master
         id: pin
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,6 +110,7 @@ jobs:
           . "$scripts/status-lib.sh"
           out() { echo "$1=$2" | tee -a "$GITHUB_OUTPUT"; }
           out found false
+          out fork false
 
           [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number, got '${PR}'"; exit 1; }
           pr_json() { gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}"; }
@@ -99,31 +129,34 @@ jobs:
             exit 0
           fi
 
-          # ci-fast first: no slow run on a head that fails the fast tier.
-          deadline=$((SECONDS + CI_FAST_TIMEOUT))
-          while :; do
+          # A fork's PR gets no ci-fast run of its own (ci-fast.yml is guarded to same-repo
+          # heads): the fast tier runs below, with the slow one, and report posts ci-fast.
+          fork=$(jq -r '(.head.repo.full_name // "") != "'"$GITHUB_REPOSITORY"'"' <<<"$pr")
+          out fork "$fork"
+
+          # ci-fast first: no slow run on a head that fails the fast tier. Never waited for
+          # here: this job holds one of the repository's two self-hosted runners, and
+          # ci-fast's own jobs need one too (a deadlock when both are held by waiting
+          # slow runs). While ci-fast is unfinished, return; slow-trigger.yml dispatches
+          # this again when the `CI fast` run completes. A fork head has no ci-fast run
+          # (it runs below, with the slow tier), so it never waits.
+          if [[ "$fork" != true ]]; then
             run=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${head}/check-runs?check_name=ci-fast&filter=latest" \
               --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last // empty
                     | "\(.status) \(.conclusion)"')
             case "$run" in
-              "completed success") echo "ci-fast passed on ${head}"; break ;;
+              "completed success") echo "ci-fast passed on ${head}" ;;
               completed*)
                 post_status "$head" ci-slow failure "ci-fast ${run#completed } on ${head:0:7}; slow tier not run"
                 echo "::error::ci-fast is '${run#completed }' on ${head}."
                 exit 1
                 ;;
+              *)
+                echo "::notice::ci-fast has not finished on ${head} (${run:-not started}); the end of its run dispatches the slow tier again."
+                exit 0
+                ;;
             esac
-            if ((SECONDS >= deadline)); then
-              post_status "$head" ci-slow failure "ci-fast did not finish on ${head:0:7} within ${CI_FAST_TIMEOUT}s"
-              exit 1
-            fi
-            if [[ "$(pr_json | jq -r '.head.sha')" != "$head" ]]; then
-              echo "::notice::#${PR} moved off ${head}; the new head has its own run."
-              exit 0
-            fi
-            echo "waiting for ci-fast on ${head} (${run:-not started})"
-            sleep 15
-          done
+          fi
 
           git fetch --quiet --no-tags origin "+refs/heads/master:refs/remotes/origin/master"
           base=$(git rev-parse origin/master)
@@ -157,7 +190,7 @@ jobs:
       base-sha: ${{ needs.prepare.outputs.base }}
       head-sha: ${{ needs.prepare.outputs.head }}
       expected-tree: ${{ needs.prepare.outputs.tree }}
-      fast: false
+      fast: ${{ needs.prepare.outputs.fork == 'true' }}
       integration: true
 
   image:
@@ -178,17 +211,20 @@ jobs:
       - integration
       - image
     if: always() && needs.prepare.outputs.found == 'true'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     permissions:
       contents: read
       statuses: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
+
+      - name: Install runner tools
+        run: .github/scripts/ensure-tools.sh jq gh
 
       - name: Post ci-slow
         env:
@@ -199,6 +235,7 @@ jobs:
           BASE_SHA: ${{ needs.prepare.outputs.base }}
           TREE: ${{ needs.prepare.outputs.tree }}
           CODE: ${{ needs.prepare.outputs.code }}
+          FORK: ${{ needs.prepare.outputs.fork }}
         run: |
           # shellcheck source=/dev/null
           . .github/scripts/status-lib.sh
@@ -217,6 +254,7 @@ jobs:
           what="merge of ${HEAD_SHA:0:7} onto ${BASE_SHA:0:7}; tree ${TREE}"
           if [[ -n "$failed" ]]; then
             post_status "$HEAD_SHA" ci-slow failure "failed: ${failed}"
+            if [[ "$FORK" == true ]]; then post_status "$HEAD_SHA" ci-fast failure "failed: ${failed}"; fi
             comment "$PR" "ci-slow failed on ${HEAD_SHA:0:7}: ${failed} ([run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})). Push a fix, or re-test this head with \`gh workflow run slow.yml --ref master -f pr=${PR}\`."
             exit 1
           fi
@@ -224,4 +262,7 @@ jobs:
             post_status "$HEAD_SHA" ci-slow success "passed: ${what}"
           else
             post_status "$HEAD_SHA" ci-slow success "no code paths: ${what}"
+          fi
+          if [[ "$FORK" == true ]]; then
+            post_status "$HEAD_SHA" ci-fast success "fork head: fast tier run by slow.yml; ${what}"
           fi

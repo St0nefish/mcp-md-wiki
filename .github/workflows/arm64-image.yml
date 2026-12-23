@@ -8,10 +8,13 @@ name: arm64 image
 #   gh workflow run arm64-image.yml --ref master                 # the latest release
 #   gh workflow run arm64-image.yml --ref master -f sha=<commit> # any commit on master
 #
-# Built natively on GitHub's hosted arm64 runner (free for a public repo; no QEMU) and
-# smoke-tested there with the same script every amd64 build passes. It is otherwise NOT
-# tested: the commit's amd64 image passed ci-slow (or master.yml's fallback), but this
-# arm64 build of it is checked only by the smoke test.
+# Built natively on a GitHub-hosted arm64 runner (ubuntu-24.04-arm, free for public
+# repositories): no emulation, so the release compile takes minutes, not hours. This is the
+# one Linux job allowed off the self-hosted runners, because those are amd64 only. The job
+# holds `packages: write` and runs only a commit already on master (resolve step), from
+# master's copy of this file (`github.ref` guard): it is dispatch-only, so no fork PR can
+# start it. The commit's amd64 image passed ci-slow (or master.yml's fallback); this arm64
+# build of it is checked only by the smoke test.
 #
 # Tags are single-platform and separate from the amd64 tags — never added to `:latest`,
 # `:dev` or `:sha-<commit>`, because rewriting those indexes would change their digests
@@ -41,13 +44,14 @@ permissions:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7 # zizmor: ignore[artipacked] read-only token; the next step fetches, and nothing uploads the workspace
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked] read-only token; the next step fetches, and nothing uploads the workspace
         with:
           fetch-depth: 0
 
@@ -122,7 +126,7 @@ jobs:
       # the shared ci-tools action. A commit whose `:sha-<commit>-arm64` already exists is
       # not rebuilt; its tags are re-applied, so `:latest-arm64` can catch up.
       - name: Build, smoke-test and tag
-        uses: St0nefish/ci-tools/actions/image-arch@v0.7.1
+        uses: St0nefish/ci-tools/actions/image-arch@710b07bc478172213539d47d84a26ddf1a79a36b # v0.13.1
         with:
           image: ${{ steps.inputs.outputs.image }}
           commit: ${{ steps.resolve.outputs.commit }}
