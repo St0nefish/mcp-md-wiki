@@ -169,8 +169,7 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # One build per architecture (amd64 only, on the self-hosted runners; arm64 is built
-  # separately, natively on a GitHub-hosted arm64 runner, by arm64-image.yml). Each
+  # One build per architecture (amd64 only: the self-hosted runners are x86). Each
   # pushes its image by digest only — no tag — and hands the digest to `merge`, which is
   # the only job that names anything.
   build:

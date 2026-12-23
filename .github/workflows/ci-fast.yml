@@ -12,10 +12,8 @@ name: CI fast
 #            `ci-fast`
 #   ci-fast  the required check; never skipped, every needed job named explicitly
 #
-# Runs the PR's own copy of this file. The owner's same-repo PRs run every job on the
-# self-hosted runners; everyone else's (contributors, bots) on GitHub-hosted ones (free:
-# the repo is public), so an unreviewed PR's code never runs on the self-hosted runners.
-# GitHub's fork-PR approval (all_external_contributors) gates those runs as well.
+# Runs the PR's own copy of this file. Every job runs on the self-hosted runners, whoever
+# opened the PR: no Linux job uses a GitHub-hosted runner (lint's `no-hosted-linux` step).
 #
 # A fork's PR runs NO job here (every job is guarded to same-repo heads, so a fork's code
 # never reaches a self-hosted runner from a pull_request event). Once the owner arms a
@@ -36,7 +34,7 @@ permissions:
 jobs:
   changes:
     if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ (github.event.pull_request.user.login == 'St0nefish' && github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
+    runs-on: self-hosted
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
@@ -58,14 +56,22 @@ jobs:
 
   lint:
     if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ (github.event.pull_request.user.login == 'St0nefish' && github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
+    runs-on: self-hosted
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # A no-op on GitHub-hosted runners, which ship these.
+      # Hosted Linux minutes are billed: every Linux job runs on a self-hosted runner. The
+      # bracket keeps the pattern from matching this line.
+      - name: no-hosted-linux
+        run: |
+          if grep -rn 'ubuntu[-]' .github/workflows; then
+            echo "::error::a workflow names a GitHub-hosted Linux runner; use self-hosted"
+            exit 1
+          fi
+
       - name: Install runner tools
         run: .github/scripts/ensure-tools.sh git curl shellcheck
 
@@ -114,12 +120,11 @@ jobs:
     with:
       fast: true
       integration: false
-      runner: ${{ (github.event.pull_request.user.login == 'St0nefish' && github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
 
   ci-fast:
     needs: [changes, lint, checks]
     if: always() && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ (github.event.pull_request.user.login == 'St0nefish' && github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
+    runs-on: self-hosted
     timeout-minutes: 5
     steps:
       - name: Require every job to have passed

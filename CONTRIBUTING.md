@@ -147,9 +147,9 @@ Also run `cargo test` and, before opening a PR, `cargo audit` and
    enforced. Commits land on `master` as written, because PRs merge with a merge commit.
 3. **Open a pull request** against `master` and fill in the template. Put `Fixes #N` (or
    `Closes #N`) in the description to close the issue it resolves when it merges.
-4. **CI.** `ci-fast` runs on every PR on GitHub-hosted runners for outside
-   contributors. It always runs workflow and shell lint (actionlint, zizmor,
-   shellcheck). When the diff touches a code path (`.github/scripts/code-paths.sh` is the
+4. **CI.** CI runs on self-hosted runners. `ci-fast` runs on every PR from a branch of this
+   repository; for a PR from a fork it runs once a maintainer arms the PR. It always runs
+   workflow and shell lint (actionlint, zizmor, shellcheck). When the diff touches a code path (`.github/scripts/code-paths.sh` is the
    list; a docs-only PR skips it) it also runs `cargo fmt --check`,
    `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo audit` and
    `cargo deny check`.

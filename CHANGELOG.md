@@ -12,6 +12,13 @@ entries are a representative sample rather than an exhaustive list.
 
 ## [Unreleased]
 
+### The `linux/arm64` image is no longer built
+
+`:latest-arm64`, `:vX.Y.Z-arm64` and `:sha-<commit>-arm64` stop at the previous release:
+no arm64 build runner is available, and building under emulation takes hours. The published
+arm64 tags stay but no longer move. Upgrade: nothing to do on x86 hosts; on an arm64 host,
+build the image from source with `docker build`.
+
 ### Docs ready for a public repository; a git clone that works from `.env`
 
 - **Fixed:** the Compose files (`docker-compose.yml` and every `deploy/templates/compose-*.yml`)
