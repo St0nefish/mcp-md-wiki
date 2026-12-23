@@ -2961,8 +2961,8 @@ pub async fn run_server(config: ResolvedConfig, config_path: std::path::PathBuf)
 
     // Web UI state — shares the embed client, Qdrant store, schema cache, and (see
     // `shared_state_db` just above) state DB pool with the MCP server.
-    // Unauthenticated by design: this deployment sits behind Authentik via
-    // Traefik, and `/health` is the existing open-route precedent.
+    // Unauthenticated by design: the intended deployment sits behind an identity-aware
+    // reverse proxy, and `/health` is the existing open-route precedent.
     let ui_state = crate::web::UiState::new(
         Arc::clone(&shared_config),
         Arc::clone(&qdrant),
@@ -4388,7 +4388,7 @@ mod tests {
             .unwrap();
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(v["status"], "failed");
-        assert!(v["detail"].as_str().unwrap().contains("source.git_url"));
+        assert!(v["detail"].as_str().unwrap().contains("GIT_URL"));
     }
 
     fn sync_test_config(data_path: &std::path::Path, git_url: Option<String>) -> ResolvedConfig {

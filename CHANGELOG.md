@@ -8,9 +8,7 @@ This file tracks notable, operator-relevant changes: unreleased ones under
 `[Unreleased]`, which a release moves under its own version heading. `fix #N`
 references are GitHub issues; see the repo's closed-issues list for the complete
 history. 0.1.0 is the first tagged release and collects everything before it; its
-entries are a representative sample rather than an exhaustive list — that period
-included an automated multi-agent documentation and correctness audit that closed
-roughly forty issues across security hardening, indexing correctness, and doc drift.
+entries are a representative sample rather than an exhaustive list.
 
 ## [Unreleased]
 
@@ -20,6 +18,24 @@ roughly forty issues across security hardening, indexing correctness, and doc dr
 no arm64 build runner is available, and building under emulation takes hours. The published
 arm64 tags stay but no longer move. Upgrade: nothing to do on x86 hosts; on an arm64 host,
 build the image from source with `docker build`.
+
+### Docs ready for a public repository; a git clone that works from `.env`
+
+- **Fixed:** the Compose files (`docker-compose.yml` and every `deploy/templates/compose-*.yml`)
+  now pass `GIT_URL` and `GIT_BRANCH` through to the container, so the documented
+  "set `GIT_URL` in `.env`" flow actually clones the knowledge base. Before, those variables
+  never reached the server. A blank `GIT_URL` now reads as unset (no git integration), which is
+  what a Compose file passing `GIT_URL=${GIT_URL:-}` hands a deployment that never set it.
+  No config change or reindex is needed.
+- **Changed:** the error for a pull with no remote (`POST /admin/sync`, `git-pull`) now names
+  `GIT_URL`, the variable you actually set, instead of the retired `source.git_url` key.
+- **Docs:** the Quick Start no longer tells you to set `source.git_url` in `config.yaml`; the
+  README's development section moved into a rewritten `CONTRIBUTING.md` (prerequisites, running
+  locally, test layout, CI as a contributor sees it, docs-sync rules); added `SECURITY.md`,
+  `CODE_OF_CONDUCT.md` and `THIRD_PARTY_NOTICES.md`; corrected the deployment-posture notes
+  (`ui.api_auth`, the full list of gated routes); removed deployment-specific wording from
+  the examples; replaced the issue-specific `docs/eval/heading-context-166.yaml` with a generic
+  `docs/eval/example-queries.yaml`.
 
 ### A smaller tool surface for every session
 

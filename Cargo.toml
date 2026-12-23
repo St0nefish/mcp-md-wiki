@@ -3,6 +3,14 @@ name = "mcp-md-wiki"
 version = "0.3.1"
 edition = "2024"
 license = "AGPL-3.0-or-later"
+description = "Self-hosted MCP server and indexer that gives AI agents search, read and write access to a markdown knowledge base kept in git"
+repository = "https://github.com/St0nefish/mcp-md-wiki"
+homepage = "https://github.com/St0nefish/mcp-md-wiki"
+readme = "README.md"
+keywords = ["mcp", "markdown", "rag", "knowledge-base", "search"]
+categories = ["command-line-utilities", "web-programming::http-server"]
+# Distributed as a container image and a release binary, not through crates.io.
+publish = false
 # Keep in lockstep with `channel` in rust-toolchain.toml and `RUST_VERSION`
 # in Dockerfile (#235) -- this makes cargo itself refuse a too-old local
 # toolchain with a clear "package requires rustc X but Y is installed"
@@ -36,7 +44,7 @@ gray_matter = "0.3"
 # 1.98 (see rust-toolchain.toml). `default-features = false` drops the `parallel`
 # (rayon) and `native` (tower-lsp, tokio, notify, ...) feature sets, which belong to
 # rumdl's CLI and LSP server; the library API used here needs neither.
-rumdl = { version = "=0.3.5", default-features = false }
+rumdl = { version = "=0.3.11", default-features = false }
 
 # Markdown chunking. An upgrade that changes split points must bump
 # `ingest::CHUNKER_VERSION`, or the index silently mixes old and new chunks.
