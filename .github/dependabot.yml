@@ -1,8 +1,8 @@
 # Dependabot version updates: monthly, one grouped PR per ecosystem, no major bumps.
 #
-# Every Dependabot PR costs a manual arm (Dependabot PRs are not armed
-# automatically) and a ci-slow run, so the volume is kept to about
-# three PRs a month. Arming one is also the approval for ci-slow to run on it.
+# Every Dependabot PR costs a review and a ci-slow run (dependabot-arm.yml arms it;
+# it merges once the reviewer approves and CI is green), so the volume is kept to
+# about three PRs a month.
 #
 # Cargo major bumps are not proposed at all (a 0.x minor such as tower-http 0.6 -> 0.7
 # counts as one). A major is a migration, not a merge: it changes APIs and needs code

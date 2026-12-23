@@ -416,7 +416,7 @@ jobs:
         run: gh workflow run arm64-image.yml --ref master -f sha="$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
 
   # Opens the PR that moves master's Cargo.toml to the next patch version, as the App —
-  # so it needs no exception in auto-merge.yml's owner-only gate, and its arming starts
+  # so pr-gate passes it as automation, and its arming starts
   # ci-slow like any PR's (a version-only change builds nothing). Idempotent: an existing
   # roll branch/PR is reused. Only after everything shipped: until then master keeps
   # X.Y.Z, so a failed release is fixed and re-released under the same version.
