@@ -236,7 +236,7 @@ non-empty, `:sha-<commit>` exists and the commit carries `verified` success. The
 highest tag, and retags it `:vX.Y.Z` + `:latest` (no rebuild, read back); `binaries`
 uploads `mcp-md-wiki-linux-amd64` copied out of the image plus `SHA256SUMS`; `notes`
 fills an empty body from `[Unreleased]` (GitHub's generated notes if that were empty);
-`deploy` (self-hosted, `WATCHTOWER_ATLAS_TOKEN`) pulls `:latest` and pokes Watchtower
+`deploy` (self-hosted, `WATCHTOWER_ATLAS_URL`, `WATCHTOWER_ATLAS_TOKEN`) pulls `:latest` and pokes Watchtower
 and fails on `updated=0` unless `:latest` did not move; `roll` (only when every
 other job succeeded) opens `release: roll version to <next>` as the App (patch bump in
 `Cargo.toml`/`Cargo.lock`; `[Unreleased]` becomes `## [X.Y.Z] - <date>` under a fresh
@@ -253,7 +253,7 @@ release again.
 **Why only the owner can cause a release:** ruleset `release-tags` (`refs/tags/v*`:
 creation, update, deletion, non-fast-forward restricted; bypass: repository admin
 only), environment `release` (deployment policy: `v*` tags only; holds
-`WATCHTOWER_ATLAS_TOKEN`), and `check`'s sender test.
+`WATCHTOWER_ATLAS_URL`, `WATCHTOWER_ATLAS_TOKEN`), and `check`'s sender test.
 
 Image tags (`ghcr.io/st0nefish/mcp-md-wiki`, `linux/amd64` only, all one digest
 per tested tree). Consumers pick `:dev` (every merge) or `:latest` (releases only):

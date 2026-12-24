@@ -24,7 +24,7 @@ name: Release
 #             image + SHA256SUMS, uploaded to the release
 #   notes     an empty release body gets CHANGELOG.md's [Unreleased] section (or
 #             GitHub's generated notes, if that is empty)
-#   deploy    (environment `release`, holds WATCHTOWER_ATLAS_TOKEN) Watchtower on the
+#   deploy    (environment `release`, holds WATCHTOWER_ATLAS_URL and _TOKEN) Watchtower on the
 #             deployment host pulls the new :latest
 #   roll      as the App: open and arm the PR moving master's version to the next patch,
 #             unless master's version already moved
@@ -368,10 +368,18 @@ jobs:
       - name: Trigger Watchtower
         env:
           IMAGE: ${{ needs.check.outputs.image }}
-          WATCHTOWER_URL: ${{ vars.WATCHTOWER_ATLAS_URL }}
+          WATCHTOWER_URL: ${{ secrets.WATCHTOWER_ATLAS_URL }}
           WATCHTOWER_TOKEN: ${{ secrets.WATCHTOWER_ATLAS_TOKEN }}
           DIGEST_CHANGED: ${{ needs.image.outputs.digest_changed }}
         run: |
+          # The secret masks only the whole URL; curl errors name the host alone.
+          host=${WATCHTOWER_URL#*://}
+          host=${host%%[:/]*}
+          if [ -z "${host}" ]; then
+            echo "::error::the WATCHTOWER_ATLAS_URL secret is not set in the release environment."
+            exit 1
+          fi
+          echo "::add-mask::${host}"
           # Do not swallow transport errors — a failed trigger must fail the job.
           response=$(curl -fsSL -X POST \
             -H "Authorization: Bearer ${WATCHTOWER_TOKEN}" \
