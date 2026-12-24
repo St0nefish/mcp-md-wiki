@@ -65,7 +65,7 @@ jobs:
 
       # Fails on any GitHub-hosted Linux runner label.
       - name: no-hosted-linux
-        uses: St0nefish/ci-tools/actions/no-hosted-linux@e6f279d825806005febbaac38f64e7909ded5850 # v0.14.0
+        uses: St0nefish/ci-tools/actions/no-hosted-linux@df443325ec77e599d885625d1bee3604df10730c # v0.15.1
 
       - name: Install runner tools
         run: .github/scripts/ensure-tools.sh git curl shellcheck

@@ -53,6 +53,7 @@ jobs:
       contents: read
       statuses: write
       pull-requests: write
+      actions: read
       checks: read
     outputs:
       found: ${{ steps.pin.outputs.found }}
@@ -141,11 +142,17 @@ jobs:
           # this again when the `CI fast` run completes. A fork head has no ci-fast run
           # (it runs below, with the slow tier), so it never waits.
           if [[ "$fork" != true ]]; then
-            run=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${head}/check-runs?check_name=ci-fast&filter=latest" \
-              --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last // empty
-                    | "\(.status) \(.conclusion)"')
+            # The newest `CI fast` run for this head, not the newest `ci-fast` check: a run cancelled
+            # by a newer one (a draft marked ready) still posts a failed `ci-fast` check, before the
+            # newer run has created its own.
+            run=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci-fast.yml/runs?head_sha=${head}&event=pull_request&per_page=100" \
+              --jq '.workflow_runs | sort_by(.run_number) | last // empty | "\(.status) \(.conclusion)"')
             case "$run" in
               "completed success") echo "ci-fast passed on ${head}" ;;
+              "completed cancelled")
+                echo "::notice::the newest CI fast run on ${head} was cancelled; the run that replaces it dispatches the slow tier."
+                exit 0
+                ;;
               completed*)
                 post_status "$head" ci-slow failure "ci-fast ${run#completed } on ${head:0:7}; slow tier not run"
                 echo "::error::ci-fast is '${run#completed }' on ${head}."
