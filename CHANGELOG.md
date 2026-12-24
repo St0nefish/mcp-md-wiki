@@ -12,6 +12,11 @@ entries are a representative sample rather than an exhaustive list.
 
 ## [Unreleased]
 
+### Security: `oauth-resource-server` 0.5.1
+
+The OAuth library moves to `jsonwebtoken` 12, clearing GHSA-h395-gr6q-cpjc from the
+dependency tree. This server was not exposed. No config change.
+
 ### The `linux/arm64` image is no longer built
 
 `:latest-arm64`, `:vX.Y.Z-arm64` and `:sha-<commit>-arm64` stop at the previous release:
