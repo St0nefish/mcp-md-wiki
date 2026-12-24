@@ -379,7 +379,7 @@ jobs:
       # names the smoke-tested index digest rather than a new index; retag-image reads the
       # tag back and fails unless it is that digest.
       - name: Tag the tested build
-        uses: St0nefish/ci-tools/actions/retag-image@710b07bc478172213539d47d84a26ddf1a79a36b # v0.13.1
+        uses: St0nefish/ci-tools/actions/retag-image@df443325ec77e599d885625d1bee3604df10730c # v0.15.1
         with:
           image: ${{ needs.prepare.outputs.image }}
           digest: ${{ steps.index.outputs.digest }}
